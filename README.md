@@ -4,7 +4,7 @@ A Tampermonkey userscript for **Dynamics 365 Customer Service** that watches you
 
 It works for **any queue and any D365 org**. It uses your own D365 sign-in, so each person only sees the queues and cases they already have access to. Everything can be adjusted from the panel's **⚙ Settings** screen, with no code editing needed.
 
-![Queue Monitor panel on the In Progress queue view](images/ExampleView)
+<img src="images/ExampleView.png" width="330" alt="Queue Monitor panel with counts and recent alerts (sample data)">
 
 ---
 
@@ -12,9 +12,10 @@ It works for **any queue and any D365 org**. It uses your own D365 sign-in, so e
 
 - **Live counts:** Active cases, In Progress (IP), Waiting for Details (WFD), On Hold (HOLD), high priority, cases that entered your queues today, and time since the latest case.
 - **One combined alert per check:** new cases, cases that came back, transfers between watched queues, status changes (e.g. `Waiting for Details → In Progress`) and SLA warnings appear in a single desktop notification with a short beep. High-priority cases are listed first. The notification closes after 10 seconds.
+- **Waiting-too-long reminder:** once per workday, lists your cases stuck in Waiting for Details or On Hold, oldest first. You can include everyone's.
 - **Work hours:** only get alerts on the days and hours you choose. Anything that arrives outside them is saved and sent as one summary when your next workday starts.
 - **Holidays:** pick a Canadian province or territory and its statutory holidays count as days off. You can add your own days off too.
-- **Teams messages (optional):** always, or only when you're away from D365. A start-of-day message confirms the monitor is running.
+- **Teams messages (optional):** always, or only when you're away from D365. A start-of-day message confirms the monitor is running. You choose which alerts @mention you.
 - **Recent alerts:** the last 20 alerts in the panel, each linked to its case.
 - **Auto-refresh:** clicks the D365 grid **Refresh** button every 60 seconds while you're on a queue view.
 - **Background checks:** keeps checking every minute even when you're on another D365 page.
@@ -22,7 +23,7 @@ It works for **any queue and any D365 org**. It uses your own D365 sign-in, so e
 - **Minimize options:** collapse (−) to a compact row of numbers, or hide (×) to a small tab that still shows IP / WFD / HOLD / Active.
 - **Remembers settings:** panel size, collapsed or hidden state and your settings are saved. Settings are kept separately for each D365 org (e.g. production and sandbox).
 
-![Queue Monitor collapsed and hidden views](images/Tab)
+<img src="images/Tab.png" width="350" alt="Queue Monitor collapsed to a row of numbers, and hidden to a small tab (sample data)">
 
 ---
 
@@ -104,7 +105,7 @@ So the **IP** number on the panel matches the rows in this view. The difference 
 
 ## Settings (⚙ on the panel)
 
-Click **⚙** in the panel header, or open the Tampermonkey menu and choose **⚙ Queue Monitor settings**. Click **Save** to apply. The panel runs a new check straight away.
+Click **⚙** in the panel header, or open the Tampermonkey menu and choose **⚙ Queue Monitor settings**. Settings are grouped into sections; click a heading to open it. Click **Save** to apply. The panel runs a new check straight away.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -115,18 +116,29 @@ Click **⚙** in the panel header, or open the Tampermonkey menu and choose **�
 | **Group 3 (purple)** | `HOLD`: on hold | Short label and the Status Reasons counted in the purple number |
 | **High-priority names** | high, critical, urgent | Priority labels treated as high priority |
 | **SLA warning** | 1 hour before it's due | Off, or 15 minutes to 4 hours before an SLA is due |
+| **Waiting too long** | After 7 days | Off, or 2 to 30 days in the same Group 2 or Group 3 status |
+| **Whose waiting cases** | Only my cases | *Only my cases*, or *My cases and everyone else's* in the watched queues |
 | **Work hours** | Mon to Fri, 08:00 to 16:00, this computer's time zone | Days, start and end time, and time zone |
 | **Statutory holidays off** | None | Pick a province or territory (or federally regulated workplaces) to treat its statutory holidays as days off |
 | **Other days off** | Blank | Extra dates, one per line, as `YYYY-MM-DD` |
 | **Only alert me during these hours** | On | Turn off to get alerts at any time, including holidays and days off |
 | **Apply to desktop pop-ups too** | On | Turn off to keep pop-ups outside work hours and only hold Teams messages |
-| **Teams messages** | Off | *Off*, *Only when I'm away from D365* (no mouse or keyboard use there for 5 minutes), or *Always* |
-| **@mention me** | Blank | Your work email. Puts your @name at the start of each Teams alert so you get pinged. |
+| **Teams messages: When to send** | Off | *Off*, *Only when I'm away from D365* (no mouse or keyboard use there for 5 minutes), or *Always* |
+| **@mention me** | Blank | Your work email. Puts your @name at the start of a Teams alert so you get pinged. |
+| **What pings me** | Every alert | *Every alert*, or *Only what I pick*: high-priority cases, SLA warnings, cases assigned to you, new and returning cases, waiting too long |
 | **Reset to defaults** | | Loads the defaults into the form and keeps your Teams link and email. Click Save to apply them. |
 
 Settings are saved per browser and per D365 org. If you have D365 open in more than one tab, the other tabs pick up your changes on their next check.
 
 > Changing **which queues** are watched starts a new baseline: the next check records the cases and doesn't alert. Alerts continue from the check after that.
+
+### Waiting too long
+Once per workday, at your first check after work starts, you get a list of cases that have been in the same **Group 2** (WFD) or **Group 3** (HOLD) status for the number of days you choose. It's one desktop notification, plus a section in the start-of-day Teams message if Teams is on. The full list is always in the panel; click it to open.
+
+- By default you only see **your** cases: ones you own, or ones where you're in *Worked By* on the queue item. To include everyone's, click **Show everyone's** on the list or change it in ⚙ Settings → **Reminders**. The choice also applies to the notification and the Teams message.
+- Days are calendar days, so weekends and holidays count.
+- The count starts when the monitor first saw the case in that status, or at the case's last edit if that's earlier. For the first while after installing, a case may have been waiting **longer** than shown.
+- Changing the status starts the count again. Other edits don't, once the monitor has seen the case.
 
 ### Work hours
 - For a night shift, set an end time **earlier** than the start. The same start and end time means all day.
@@ -136,6 +148,8 @@ Settings are saved per browser and per D365 org. If you have D365 open in more t
 
 ### Holidays
 Under **Statutory holidays off**, pick your province or territory. The next three dates appear below the list so you can check it. The dates are worked out from each holiday's rule, so they don't need updating every year.
+
+<img src="images/Settings.png" width="300" alt="Work hours, statutory holidays and other days off in Settings">
 
 | Choice | Holidays, besides New Year's Day, Good Friday, Canada Day, Labour Day and Christmas Day |
 |---|---|
@@ -204,14 +218,24 @@ These steps send alerts to you only.
    - **Recipient:** your own work account
    - **Adaptive Card:** leave it as it is
 5. Save the workflow.
-6. In the monitor, go to **⚙ → Teams messages**, choose when to send, and paste the link. To get pinged, also enter your work email under **@mention me**.
+6. In the monitor, open **⚙ → Teams messages**, choose when to send, and paste the link. To get pinged, also enter your work email under **@mention me**.
 7. Click **Send a test message**. When it arrives in Teams, click **Save**.
 
 To alert a group instead, pick the group chat in step 2 and skip steps 3 to 5.
 
 By default, messages show the case number, status, priority and queue, with a link to the case. You can choose whether to include case titles, transfers, status changes and the start-of-day message.
 
-If you set **@mention me**, every alert pings you. The start-of-day message only pings you if something came in while you were off.
+### Choosing what pings you
+If you set **@mention me**, every alert pings you. The start-of-day message only pings you if something came in while you were off or cases are waiting too long.
+
+To be pinged less, set **What pings me** to *Only what I pick*:
+
+<img src="images/Pings.png" width="300" alt="What pings me options in Settings">
+
+- Everything else is still sent, just without your @name. To silence those messages, **mute the Workflows chat** in Teams. Microsoft says a muted chat only notifies you about @mentions. Send a test message afterwards to check that it still reaches your phone.
+- If one message covers several cases, it pings you if any of them match.
+- **Cases assigned to me** means you own the case, or you're in *Worked By* on its queue item.
+- If the monitor stops working, it always pings you.
 
 > **Treat the webhook link like a password.** Anyone who has it can post to your chat. Never put it in an issue, a screenshot or a commit.
 
@@ -258,6 +282,7 @@ Everything found in one check is combined into a single notification. If the que
 | Panel shows **ERROR / Session expired** | Your D365 sign-in timed out. Reload the page. |
 | IP, WFD or HOLD shows 0 when it shouldn't | Your Status Reason labels differ. Check **Statuses in your current scope** in ⚙ Settings. |
 | "Last refresh: Button not found" | D365 changed its Refresh button label. Counts and alerts still work; only the grid auto-refresh is affected. |
+| "Can't tell which cases are yours" | D365 didn't return your user ID. Until it does, everyone's waiting cases are shown. If you chose to be pinged for cases assigned to you, every alert pings you so nothing is missed. |
 | "SLA warnings unavailable" | Your account may not be able to read SLA data. Everything else still works. You can turn SLA warnings off in ⚙ Settings. |
 | Teams test is accepted but never arrives | Open the workflow's run history. "Call made for a thread which is not a ChatThread" means it's posting to your own "(You)" chat. Use **Chat with Flow bot** instead (see *Teams messages*, step 4). |
 | Your name isn't highlighted, or no ping | Use the email you sign in to Teams with. In Teams, check **Settings → Notifications and activity** and make sure @mentions show as a banner. |
@@ -285,9 +310,9 @@ Everything found in one check is combined into a single notification. If the que
 
 The script runs entirely in your browser. It only **reads** data through the D365 Web API on your own org, using your existing sign-in. It never creates, changes or deletes records.
 
-Tampermonkey's local storage holds your settings (including the Teams webhook link and your work email, if you add them), the last seen case IDs, statuses and queues, the IDs of cases that left your queues in the last 30 days, SLA deadlines already reported, and recent or waiting alerts with case numbers. No case titles are stored. Don't share Tampermonkey backups, because they may include the webhook link.
+Tampermonkey's local storage holds your settings (including the Teams webhook link and your work email, if you add them), the last seen case IDs, statuses, queues and how long each has been in its status, the IDs of cases that left your queues in the last 30 days, SLA deadlines already reported, and recent or waiting alerts with case numbers. No case titles are stored. Don't share Tampermonkey backups, because they may include the webhook link.
 
-Nothing is sent anywhere else **unless you turn on Teams messages**. Those go to the workflow link you provide and contain the case number, status, priority, queue, SLA details and a case link, plus your work email if you set **@mention me**. Case titles are only included if you turn that on.
+Nothing is sent anywhere else **unless you turn on Teams messages**. Those go to the workflow link you provide and contain the case number, status, priority, queue, SLA details, days waiting and a case link, plus your work email if you set **@mention me**. Case titles are only included if you turn that on.
 
 Alerts show case numbers and titles, which can appear on a shared screen and stay in the Windows notification centre.
 
