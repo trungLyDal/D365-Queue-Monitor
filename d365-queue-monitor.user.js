@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         D365 Queue Monitor
 // @namespace    junly
-// @version      3.5
-// @description  D365 queue monitor: new case, transfer, status and SLA alerts, optional Teams messages, custom work hours, Canadian statutory holidays, configurable queues/statuses
+// @version      3.7
+// @description  D365 queue monitor: new case, transfer, status and SLA alerts, waiting-too-long reminder, optional Teams messages, custom work hours, Canadian statutory holidays, configurable queues/statuses
 // @homepageURL  https://github.com/trungLyDal/D365-Queue-Monitor
 // @supportURL   https://github.com/trungLyDal/D365-Queue-Monitor/issues
 // @updateURL    https://raw.githubusercontent.com/trungLyDal/D365-Queue-Monitor/main/d365-queue-monitor.user.js
@@ -64,6 +64,8 @@
         teamsMode: 'off',    // 'off' | 'away' | 'always'
         teamsUrl: '',        // Teams workflow link - treat it like a password
         teamsMention: '',    // work email to @mention on alerts (blank = nobody)
+        pingMode: 'all',     // 'all' | 'pick': which alerts use the @mention
+        pingFor: ['high', 'sla', 'mine'],   // used when pingMode = 'pick'
         teamsStatus: false,  // also send status changes
         teamsTitles: false,  // include case titles (off = case number only)
         teamsMoves: true,    // also send transfers between watched queues
@@ -72,6 +74,8 @@
         holdStatuses: ['on hold'],
         highPriorities: ['high', 'critical', 'urgent'],
         slaMins: 60,         // warn this long before an SLA is due (0 = off)
+        waitDays: 7,         // remind when waiting/on hold this long (0 = off)
+        waitWho: 'mine',     // 'mine' | 'all': whose waiting cases to list
         onlyHours: true,     // only alert during the hours below
         days: [1, 2, 3, 4, 5],   // 0 = Sunday ... 6 = Saturday
         hoursStart: '08:00',
@@ -102,7 +106,8 @@
         failSent: 'd365_monitor_teams_fail::' + ORG,
         held: 'd365_monitor_held::' + ORG,       // waiting for work hours
         shift: 'd365_monitor_shift::' + ORG,     // last workday started
-        sla: 'd365_monitor_sla_warned::' + ORG
+        sla: 'd365_monitor_sla_warned::' + ORG,
+        waitTold: 'd365_monitor_wait_told::' + ORG   // last reminder pop-up
     };
 
     const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -239,6 +244,11 @@
         const s = String(v || '').trim();
         return s.length <= 200 && /^[^\s@<>"'&]+@[^\s@<>"'&]+\.[^\s@<>"'&]+$/.test(s) ? s : '';
     }
+    // Alerts that can use the @mention
+    const PINGS = ['high', 'sla', 'mine', 'new', 'wait'];
+    const cleanPings = v => Array.isArray(v)
+        ? PINGS.filter(k => v.includes(k)) : DEFAULTS.pingFor.slice();
+    const WAIT_DAYS = [0, 2, 3, 5, 7, 10, 14, 30];
     function loadSettings() {
         const raw = GM_getValue(STORAGE.settings, null) || {};
         const scope = ['member', 'all', 'selected'].includes(raw.scope)
@@ -261,6 +271,8 @@
                 ? raw.teamsMode : DEFAULTS.teamsMode,
             teamsUrl: cleanTeamsUrl(raw.teamsUrl),
             teamsMention: cleanEmail(raw.teamsMention),
+            pingMode: raw.pingMode === 'pick' ? 'pick' : 'all',
+            pingFor: cleanPings(raw.pingFor),
             teamsStatus: raw.teamsStatus === true,
             teamsTitles: raw.teamsTitles === true,
             teamsMoves: cleanBool(raw.teamsMoves, DEFAULTS.teamsMoves),
@@ -270,6 +282,8 @@
             highPriorities: cleanList(raw.highPriorities, DEFAULTS.highPriorities),
             slaMins: [0, 15, 30, 60, 120, 240].includes(raw.slaMins)
                 ? raw.slaMins : DEFAULTS.slaMins,
+            waitDays: WAIT_DAYS.includes(raw.waitDays) ? raw.waitDays : DEFAULTS.waitDays,
+            waitWho: raw.waitWho === 'all' ? 'all' : 'mine',
             onlyHours: cleanBool(raw.onlyHours, DEFAULTS.onlyHours),
             days: cleanDays(raw.days),
             hoursStart: cleanTime(raw.hoursStart, DEFAULTS.hoursStart),
@@ -345,6 +359,20 @@
             box-shadow: 0 12px 40px rgba(0,0,0,.4);
         }
         .panel::-webkit-resizer { background: #64748b; }
+        .panel { overscroll-behavior: contain; }
+        /* Always-visible scroll bars (browsers may hide the normal ones) */
+        .panel::-webkit-scrollbar, .recent-list::-webkit-scrollbar,
+        .s-queue-list::-webkit-scrollbar { width: 10px; height: 10px; }
+        .panel::-webkit-scrollbar-track, .recent-list::-webkit-scrollbar-track,
+        .s-queue-list::-webkit-scrollbar-track { background: #222635; border-radius: 5px; }
+        .panel::-webkit-scrollbar-thumb, .recent-list::-webkit-scrollbar-thumb,
+        .s-queue-list::-webkit-scrollbar-thumb {
+            background: #64748b; border: 2px solid #222635; border-radius: 5px;
+            min-height: 28px;
+        }
+        .panel::-webkit-scrollbar-thumb:hover, .recent-list::-webkit-scrollbar-thumb:hover,
+        .s-queue-list::-webkit-scrollbar-thumb:hover { background: #8bbaff; }
+        .panel::-webkit-scrollbar-corner { background: transparent; }
         .header {
             display: flex; align-items: center; justify-content: space-between;
             padding: 11px; background: #202433;
@@ -463,6 +491,7 @@
         }
         .recent-head .s-link { padding: 0; }
         .recent-list { max-height: 150px; overflow: auto; margin-top: 5px; }
+        #late-list { max-height: 230px; padding-right: 4px; }
         .recent-item {
             display: block; padding: 5px 6px; margin-bottom: 4px;
             background: #222635; border-radius: 6px; border-left: 3px solid #fbbf24;
@@ -472,6 +501,13 @@
         .recent-item.back { border-left-color: #a78bfa; }
         .recent-item.moved { border-left-color: #34d399; }
         .recent-item.sla { border-left-color: #f87171; }
+        .recent-item.late { border-left-color: #fb923c; }
+        .late-box { margin-top: 11px; padding-top: 9px; border-top: 1px solid #34394a; }
+        .late-box[hidden] { display: none; }
+        .late-box summary {
+            cursor: pointer; font-size: 9px; font-weight: 700;
+            letter-spacing: .6px; color: #fdba74;
+        }
         .recent-item:hover { background: #2a3142; }
         .recent-empty { color: #778197; font-size: 10px; }
 
@@ -489,6 +525,14 @@
         .editing .settings { display: block; }
         .editing .body, .editing .mini { display: none !important; }
         .s-title { font-size: 11px; font-weight: 750; letter-spacing: .8px; margin-bottom: 8px; }
+        .s-sec { border-top: 1px solid #34394a; }
+        .s-sec summary {
+            cursor: pointer; padding: 9px 2px; font-size: 11px;
+            font-weight: 700; color: #e5edff;
+        }
+        .s-sec summary:hover { color: #8bbaff; }
+        .s-sec[open] { padding-bottom: 11px; }
+        .s-sec[open] summary { padding-bottom: 0; }
         .s-label {
             display: block; color: #aab8cf; font-size: 9px; font-weight: 700;
             letter-spacing: .6px; margin: 9px 0 4px; text-transform: uppercase;
@@ -684,6 +728,12 @@
             <div class="check-info" id="hours"></div>
             <div class="warn" id="warn"></div>
 
+            <details class="late-box" id="late" hidden>
+                <summary id="late-title"></summary>
+                <button type="button" class="s-link" id="late-who"></button>
+                <div class="recent-list" id="late-list" tabindex="0" aria-labelledby="late-title"></div>
+            </details>
+
             <div class="recent">
                 <div class="recent-head">
                     <span>RECENT ALERTS</span>
@@ -696,6 +746,7 @@
         <form class="settings" id="settings" autocomplete="off">
             <div class="s-title">SETTINGS</div>
 
+            <details class="s-sec" id="sec-queues"><summary>Queues</summary>
             <label class="s-label" for="s-scope">Queues to watch</label>
             <select class="s-input" id="s-scope">
                 <option value="member">Queues I'm a member of</option>
@@ -716,6 +767,9 @@
                 <option value="unassigned">Nobody (unassigned)</option>
             </select>
 
+            </details>
+
+            <details class="s-sec" id="sec-groups"><summary>Status groups and priority</summary>
             <label class="s-label">Group 1 (blue) - label / statuses</label>
             <div class="s-row">
                 <input class="s-input" id="s-ip-label" maxlength="8">
@@ -746,6 +800,9 @@
             <input class="s-input" id="s-high">
             <div class="s-hint">Comma-separated, as shown in your Priority field.</div>
 
+            </details>
+
+            <details class="s-sec" id="sec-remind"><summary>Reminders</summary>
             <label class="s-label" for="s-sla">SLA warning</label>
             <select class="s-input" id="s-sla">
                 <option value="0">Off</option>
@@ -756,6 +813,29 @@
                 <option value="240">4 hours before it's due</option>
             </select>
 
+            <label class="s-label" for="s-wait">Waiting too long</label>
+            <select class="s-input" id="s-wait">
+                <option value="0">Off</option>
+                <option value="2">After 2 days</option>
+                <option value="3">After 3 days</option>
+                <option value="5">After 5 days</option>
+                <option value="7">After 7 days</option>
+                <option value="10">After 10 days</option>
+                <option value="14">After 14 days</option>
+                <option value="30">After 30 days</option>
+            </select>
+            <select class="s-input" id="s-wait-who" aria-label="Whose waiting cases" style="margin-top:6px">
+                <option value="mine">Only my cases</option>
+                <option value="all">My cases and everyone else's</option>
+            </select>
+            <div class="s-hint">
+                Only my cases = you own the case, or you're in Worked By on its
+                queue item. Once per workday, lists cases that have been in the same Group 2
+                or Group 3 status this long. Counts every day, including weekends.
+            </div>
+            </details>
+
+            <details class="s-sec" id="sec-hours"><summary>Work hours and holidays</summary>
             <label class="s-label">Work hours</label>
             <div class="s-days">
                 <label class="s-day"><input type="checkbox" id="s-day-1">Mon</label>
@@ -792,7 +872,10 @@
                 set an end time earlier than the start. Same start and end = all day.
             </div>
 
-            <label class="s-label" for="s-teams-mode">Teams messages</label>
+            </details>
+
+            <details class="s-sec" id="sec-teams"><summary>Teams messages</summary>
+            <label class="s-label" for="s-teams-mode">When to send</label>
             <select class="s-input" id="s-teams-mode">
                 <option value="off">Off</option>
                 <option value="away">Only when I'm away from D365</option>
@@ -812,9 +895,38 @@
                 <input class="s-input" id="s-teams-mention" type="email"
                     autocomplete="off" placeholder="your work email">
                 <div class="s-hint">
-                    Puts your @name at the start of each alert so Teams pings you.
+                    Puts your @name at the start of an alert so Teams pings you.
                     Leave blank for no ping.
                 </div>
+                <label class="s-label" for="s-ping">What pings me</label>
+                <select class="s-input" id="s-ping">
+                    <option value="all">Every alert</option>
+                    <option value="pick">Only what I pick</option>
+                </select>
+                <div id="s-ping-box">
+                    <label class="s-check">
+                        <input type="checkbox" id="s-ping-high"> High-priority cases
+                    </label>
+                    <label class="s-check">
+                        <input type="checkbox" id="s-ping-sla"> SLA warnings
+                    </label>
+                    <label class="s-check">
+                        <input type="checkbox" id="s-ping-mine"> Cases assigned to me
+                    </label>
+                    <label class="s-check">
+                        <input type="checkbox" id="s-ping-new"> New and returning cases
+                    </label>
+                    <label class="s-check">
+                        <input type="checkbox" id="s-ping-wait"> Waiting too long
+                    </label>
+                    <div class="s-hint">
+                        Everything else is still sent, without your @name. To silence
+                        those, mute the Workflows chat in Teams: a muted chat only
+                        notifies you about @mentions. If the monitor stops working,
+                        it always pings you.
+                    </div>
+                </div>
+                <label class="s-label">What to include</label>
                 <label class="s-check">
                     <input type="checkbox" id="s-daily"> Start-of-day "still running" message
                 </label>
@@ -835,6 +947,7 @@
                 <button type="button" class="s-link" id="s-teams-test">Send a test message</button>
                 <div class="s-hint" id="s-teams-result" aria-live="polite"></div>
             </div>
+            </details>
 
             <div class="s-error" id="s-error" aria-live="polite"></div>
 
@@ -1054,7 +1167,13 @@
             truncated ? 'Too many queue items: counts are incomplete. ' +
                 'Pick specific queues in Settings.' : '',
             teamsError ? 'Teams message not sent: ' + teamsError : '',
-            slaError ? 'SLA warnings unavailable: ' + slaError : ''
+            slaError ? 'SLA warnings unavailable: ' + slaError : '',
+            meError && (minePings() || (settings.waitDays && settings.waitWho === 'mine'))
+                ? "Can't tell which cases are yours, so " + [
+                    minePings() ? 'every alert pings you' : '',
+                    settings.waitDays && settings.waitWho === 'mine'
+                        ? "everyone's waiting cases are shown" : ''
+                ].filter(Boolean).join(' and ') + ': ' + meError : ''
         ].filter(Boolean).join(' ');
         $('hours').textContent = alertsOn() ? ''
             : (dayOffName(zoneParts(Date.now()).date) || 'Outside work hours') +
@@ -1245,6 +1364,17 @@
             box.appendChild(row);
         });
     }
+    // Switch between my cases and everyone's (same as the setting)
+    $('late-who').onclick = () => {
+        settings = { ...settings, waitWho: settings.waitWho === 'mine' ? 'all' : 'mine' };
+        GM_setValue(STORAGE.settings, settings);
+        $('late-list').scrollTop = 0;
+        renderLate();
+    };
+    // Opening the waiting list brings it into view
+    $('late').addEventListener('toggle', () => {
+        if ($('late').open) $('late').scrollIntoView({ block: 'nearest' });
+    });
     $('recent-clear').onclick = () => {
         GM_setValue(STORAGE.recent, []);
         renderRecent();
@@ -1391,7 +1521,7 @@
             await postTeams(settings.teamsUrl, teamsCard(
                 'D365 queue: ' + summarize(list), lines,
                 cases.length === 1 ? caseUrl(cases[0].id) : '',
-                settings.teamsMention));
+                mentionFor(list)));
             GM_setValue(STORAGE.outbox, []);
             teamsError = '';
         } catch (err) {
@@ -1424,6 +1554,7 @@
             else if (keep.kind !== 'sla') keep.to = statusOf(item);
             keep.queue = queueOf(item);
             keep.high = isHigh(item);
+            keep.mine = isMine(a.id);
             out.set(key, keep);
         });
         return sortAlerts([...out.values()]
@@ -1437,13 +1568,21 @@
         if (!key) return;
         const held = heldNow(cases);
         const silent = held.filter(a => a.silent);
+        const tellLate = late.length && GM_getValue(STORAGE.waitTold, '') !== key;
+        if (tellLate) GM_setValue(STORAGE.waitTold, key);
         if (silent.length) {
-            notify('While you were off: ' + summarize(silent), popupLines(silent),
-                silent.length === 1 ? caseUrl(silent[0].id) : '');
+            notify('While you were off: ' + summarize(silent),
+                popupLines(silent) + (tellLate ? '\n' + waitText() : ''),
+                silent.length === 1 && !tellLate ? caseUrl(silent[0].id) : '');
+        } else if (tellLate) {
+            const extra = late.length - ALERT_LINES;
+            notify(waitText(), late.slice(0, ALERT_LINES).map(lateLine).join('\n') +
+                (extra > 0 ? `\n+${extra} more` : ''),
+                late.length === 1 ? caseUrl(late[0].id) : '');
         }
         const teams = held.filter(a => a.teams);
         if (settings.teamsMode !== 'off' && settings.teamsUrl &&
-            (settings.daily || teams.length)) {
+            (settings.daily || teams.length || late.length)) {
             const lines = [
                 `Active ${active} · ${mdSafe(settings.ipLabel)} ${inProgress} · ` +
                 `${mdSafe(settings.wfdLabel)} ${waiting} · ` +
@@ -1452,11 +1591,27 @@
             if (teams.length) {
                 lines.push('**While you were off:** ' + summarize(teams), ...teamsLines(teams));
             }
+            if (late.length) {
+                lines.push('**Waiting too long:** ' + waitText(),
+                    ...late.slice(0, TEAMS_LINES).map(a => {
+                        const title = settings.teamsTitles ? titles.get(a.id) : '';
+                        return '[' + mdSafe(a.num) + '](' + caseUrl(a.id) + ')' +
+                            (title ? ' - ' + mdSafe(title.slice(0, 150)) : '') +
+                            ' · ' + a.days + ' days · ' + mdSafe(a.status) +
+                            (a.high ? ' · HIGH' : '') + ' · ' + mdSafe(a.queue);
+                    }));
+                if (late.length > TEAMS_LINES) {
+                    lines.push('+' + (late.length - TEAMS_LINES) + ' more in the panel');
+                }
+            }
+            const lateNews = late.length &&
+                (settings.pingMode === 'all' || settings.pingFor.includes('wait'));
             try {
                 await postTeams(settings.teamsUrl,
-                    // Only ping when something came in while you were off
-                    teamsCard('Queue Monitor is running', lines, '',
-                        teams.length ? settings.teamsMention : ''));
+                    // Only ping when there is something to look at
+                    teamsCard('Queue Monitor is running' +
+                        (late.length ? ' · ' + waitText() : ''), lines, '',
+                        lateNews ? settings.teamsMention : mentionFor(teams)));
                 teamsError = '';
             } catch (err) {
                 // Try again at the next check, without repeating the pop-up
@@ -1555,6 +1710,7 @@
             '<attribute name="queueitemid"/>' +
             '<attribute name="title"/>' +
             '<attribute name="queueid"/>' +
+            '<attribute name="workerid"/>' +
             '<attribute name="enteredon"/>' +
             '<attribute name="objecttypecode"/>' +
             '<order attribute="queueitemid"/>' +
@@ -1567,6 +1723,8 @@
             '<attribute name="statuscode"/>' +
             '<attribute name="ticketnumber"/>' +
             '<attribute name="prioritycode"/>' +
+            '<attribute name="ownerid"/>' +
+            '<attribute name="modifiedon"/>' +
             '</link-entity>' +
             membership +
             '</entity></fetch>';
@@ -1589,6 +1747,92 @@
             ' pages - counts may be incomplete. Narrow the queue scope in Settings.');
         all.truncated = true;
         return all;
+    }
+
+    // WHICH CASES ARE MINE (only looked up if something needs it)
+    let myId = '';
+    let meError = '';
+    let mineIds = new Set();
+    const minePings = () => settings.teamsMode !== 'off' && !!settings.teamsMention &&
+        settings.pingMode === 'pick' && settings.pingFor.includes('mine');
+    const needsMe = () => settings.waitDays > 0 || minePings();
+    async function findMe() {
+        meError = '';
+        if (myId || !needsMe()) return;
+        try {
+            myId = String((await getJson('WhoAmI')).UserId || '').toLowerCase();
+            if (!myId) throw new Error('no user returned');
+        } catch (err) {
+            meError = err.message;
+        }
+    }
+    // If D365 won't say who you are, ping rather than miss a case
+    const isMine = id => needsMe() && (!myId || mineIds.has(id));
+
+    // Should this alert use the @mention?
+    const pings = a => settings.pingMode === 'all' || a.kind === 'error' ||
+        settings.pingFor.some(k =>
+            k === 'high' ? a.high
+                : k === 'sla' ? a.kind === 'sla'
+                    : k === 'mine' ? a.mine
+                        : k === 'new' && (a.kind === 'new' || a.kind === 'back'));
+    const mentionFor = list => list.some(pings) ? settings.teamsMention : '';
+
+    // CASES WAITING TOO LONG (oldest first)
+    let lateAll = [];       // everyone's
+    let late = [];          // the ones you chose to see
+    // If D365 won't say who you are, show everyone's
+    const onlyMine = () => settings.waitWho === 'mine' && !!myId;
+    const waitText = () => (onlyMine() ? late.length + ' of your cases'
+        : plural(late.length, 'case', 'cases')) +
+        ' waiting ' + settings.waitDays + '+ days';
+    function findLate(cases, snapshot) {
+        lateAll = !settings.waitDays ? [] : [...cases.values()]
+            .filter(i => isWFD(i) || isHold(i))
+            .map(i => ({
+                id: i['c.incidentid'],
+                num: i['c.ticketnumber'] || 'Case',
+                days: Math.floor((Date.now() - snapshot[i['c.incidentid']].t) / 86400000),
+                status: statusOf(i),
+                queue: queueOf(i),
+                high: isHigh(i),
+                mine: mineIds.has(i['c.incidentid'])
+            }))
+            .filter(a => a.days >= settings.waitDays)
+            .sort((a, b) => b.days - a.days);
+        renderLate();
+    }
+    const lateLine = a => a.num + ' · ' + a.days + ' days · ' + a.status +
+        (a.high ? ' · HIGH' : '');
+    function renderLate() {
+        late = onlyMine() ? lateAll.filter(a => a.mine) : lateAll;
+        // Stays visible when only other people's cases are waiting, so
+        // you can still switch
+        $('late').hidden = !lateAll.length;
+        $('late-title').textContent = lateAll.length ? waitText().toUpperCase() : '';
+        $('late-who').textContent = onlyMine()
+            ? "Show everyone's (" + lateAll.length + ')' : 'Show only mine';
+        $('late-who').hidden = !myId;
+        const box = $('late-list');
+        const scrolled = box.scrollTop;     // keep your place when it updates
+        box.textContent = '';
+        late.forEach(a => {
+            const row = document.createElement('a');
+            row.className = 'recent-item late';
+            row.href = caseUrl(a.id);
+            row.target = '_blank';
+            row.rel = 'noopener';
+            row.textContent = lateLine(a);
+            row.title = [titles.get(a.id), a.queue].filter(Boolean).join('\n');
+            box.appendChild(row);
+        });
+        if (!late.length) {
+            const empty = document.createElement('div');
+            empty.className = 'recent-empty';
+            empty.textContent = 'None of your cases have waited this long.';
+            box.appendChild(empty);
+        }
+        box.scrollTop = scrolled;
     }
 
     // SLA TIMERS RUNNING OUT SOON
@@ -1662,7 +1906,8 @@
             to: e.to,
             due: e.due || 0,
             queue: queueOf(e.item),
-            high: isHigh(e.item)
+            high: isHigh(e.item),
+            mine: isMine(e.item['c.incidentid'])
         })));
         GM_setValue(STORAGE.recent,
             [...entries, ...getList(STORAGE.recent)].slice(0, RECENT_MAX));
@@ -1743,6 +1988,7 @@
         try {
             const items = await fetchQueueItems();
             const timers = await fetchSla();
+            await findMe();
 
             // Settings changed while this check was running: discard
             if (myGeneration !== generation) {
@@ -1755,6 +2001,7 @@
             const cases = new Map();
             const entered = new Map();
             const queuesOf = new Map();     // incidentid -> { queueid: name }
+            mineIds = new Set();
             const extras = [];
 
             items.forEach(i => {
@@ -1769,6 +2016,9 @@
                     });
                     return;
                 }
+                // Mine = I own the case, or I'm working its queue item
+                if (myId && [i['c.ownerid'], i._workerid_value]
+                    .some(v => String(v || '').toLowerCase() === myId)) mineIds.add(id);
                 if (cases.has(id)) {
                     extras.push({
                         reason: 'Duplicate (in another queue)',
@@ -1823,18 +2073,27 @@
                 queue: queueOf(i)
             })));
 
-            // STATUS SNAPSHOT (per unique case)
-            const snapshot = {};
-            uniqueCases.forEach(i => {
-                snapshot[i['c.incidentid']] = {
-                    s: statusOf(i),
-                    q: queuesOf.get(i['c.incidentid']) || {}
-                };
-            });
-
             // Read, compare and save in one step so two open
             // D365 tabs don't both alert for the same change
             const stored = GM_getValue(STORAGE.seen, null);
+
+            // STATUS SNAPSHOT (per unique case)
+            const snapshot = {};
+            uniqueCases.forEach(i => {
+                const id = i['c.incidentid'];
+                const before = stored && stored.cases && stored.cases[id];
+                const s = statusOf(i);
+                snapshot[id] = {
+                    s,
+                    q: queuesOf.get(id) || {},
+                    // In this status since at least this time: when it was first
+                    // seen here, or the case's last edit if that is earlier
+                    t: Math.min(Date.now(),
+                        before && before.s === s && before.t > 0 ? before.t : Infinity,
+                        Date.parse(i['c.modifiedon']) || Infinity)
+                };
+            });
+            findLate(cases, snapshot);
             GM_setValue(STORAGE.seen, { sig, cases: snapshot });
 
             // Cases that left these queues, so a return isn't called new
@@ -1946,6 +2205,11 @@
         $('s-hold-statuses').value = s.holdStatuses.join('\n');
         $('s-high').value = s.highPriorities.join(', ');
         $('s-sla').value = String(s.slaMins);
+        $('s-wait').value = String(s.waitDays);
+        $('s-wait-who').value = s.waitWho;
+        $('s-ping').value = s.pingMode;
+        PINGS.forEach(k => { $('s-ping-' + k).checked = s.pingFor.includes(k); });
+        syncPingBox();
         DAY_NAMES.forEach((name, d) => { $('s-day-' + d).checked = s.days.includes(d); });
         $('s-start').value = s.hoursStart;
         $('s-end').value = s.hoursEnd;
@@ -2013,6 +2277,10 @@
         $('s-holidays-next').textContent = next.length
             ? 'Next: ' + next.map(h => h.name + ' (' + h.date + ')').join(', ')
             : 'Pick a province or territory to skip alerts on its holidays.';
+    }
+
+    function syncPingBox() {
+        $('s-ping-box').style.display = $('s-ping').value === 'pick' ? 'block' : 'none';
     }
 
     function syncTeamsBox() {
@@ -2133,10 +2401,18 @@
         renderQueueList();
     }
 
+    const SECTIONS = ['queues', 'groups', 'remind', 'hours', 'teams'];
+    // Show what needs fixing and open the section it's in
+    function formError(section, text) {
+        $('sec-' + section).open = true;
+        $('s-error').textContent = text;
+    }
+
     function openSettings() {
         setHidden(false);
         setCollapsed(false);
         $('panel').classList.add('editing');
+        SECTIONS.forEach(id => { $('sec-' + id).open = false; });
         fillForm(settings);
         if (!queueList) loadQueueList();
     }
@@ -2161,6 +2437,7 @@
     $('s-scope').addEventListener('change', syncScopeBox);
     $('s-teams-mode').addEventListener('change', syncTeamsBox);
     $('s-holidays').addEventListener('change', showNextHolidays);
+    $('s-ping').addEventListener('change', syncPingBox);
     $('s-teams-test').addEventListener('click', testTeams);
     $('s-queue-search').addEventListener('input', renderQueueList);
     $('s-cancel').addEventListener('click', closeSettings);
@@ -2185,46 +2462,52 @@
         const hoursEnd = $('s-end').value.slice(0, 5);
 
         if (scope === 'selected' && !picked.size) {
-            $('s-error').textContent = 'Pick at least one queue.';
+            formError('queues', 'Pick at least one queue.');
             return;
         }
         if (scope === 'selected' && picked.size > 200) {
-            $('s-error').textContent =
-                'Pick 200 queues or fewer, or use "All queues I can see".';
+            formError('queues', 'Pick 200 queues or fewer, or use "All queues I can see".');
             return;
         }
         if (!days.length || !TIME.test(hoursStart) || !TIME.test(hoursEnd)) {
-            $('s-error').textContent = 'Pick at least one workday and a start and end time.';
+            formError('hours', 'Pick at least one workday and a start and end time.');
             return;
         }
         if (!ipStatuses.length || !wfdStatuses.length || !holdStatuses.length) {
-            $('s-error').textContent = 'Each group needs at least one status.';
+            formError('groups', 'Each group needs at least one status.');
             return;
         }
 
         const datesTyped = $('s-days-off').value.split(/[\s,]+/).filter(Boolean);
         const badDate = datesTyped.find(d => !isDate(d));
         if (badDate) {
-            $('s-error').textContent = 'Check this day off: "' + badDate.slice(0, 20) +
-                '". Use YYYY-MM-DD, e.g. 2027-12-27.';
+            formError('hours', 'Check this day off: "' + badDate.slice(0, 20) +
+                '". Use YYYY-MM-DD, e.g. 2027-12-27.');
             return;
         }
         if (new Set(datesTyped).size > 100) {
-            $('s-error').textContent = 'Enter 100 days off or fewer.';
+            formError('hours', 'Enter 100 days off or fewer.');
             return;
         }
 
         const teamsMode = $('s-teams-mode').value;
         const teamsUrl = cleanTeamsUrl($('s-teams-url').value);
         if (teamsMode !== 'off' && !teamsUrl) {
-            $('s-error').textContent =
-                'Paste the full Teams workflow link, or set Teams messages to Off.';
+            formError('teams', 'Paste the full Teams workflow link, or set Teams messages to Off.');
             return;
         }
 
         const teamsMention = cleanEmail($('s-teams-mention').value);
         if (teamsMode !== 'off' && $('s-teams-mention').value.trim() && !teamsMention) {
-            $('s-error').textContent = 'Check the email address under "@mention me".';
+            formError('teams', 'Check the email address under "@mention me".');
+            return;
+        }
+
+        const pingMode = $('s-ping').value;
+        const pingFor = PINGS.filter(k => $('s-ping-' + k).checked);
+        if (teamsMode !== 'off' && teamsMention && pingMode === 'pick' && !pingFor.length) {
+            formError('teams', 'Pick at least one alert that should ping you, ' +
+                'or clear the "@mention me" email.');
             return;
         }
 
@@ -2240,6 +2523,8 @@
             teamsMode,
             teamsUrl,
             teamsMention,
+            pingMode,
+            pingFor,
             teamsStatus: $('s-teams-status').checked,
             teamsTitles: $('s-teams-titles').checked,
             teamsMoves: $('s-teams-moves').checked,
@@ -2248,6 +2533,8 @@
             holdStatuses,
             highPriorities: parseStatuses($('s-high').value),
             slaMins: Number($('s-sla').value),
+            waitDays: Number($('s-wait').value),
+            waitWho: $('s-wait-who').value,
             onlyHours: $('s-only-hours').checked,
             days,
             hoursStart,
@@ -2269,6 +2556,8 @@
             active = inProgress = waiting = onHold = highCount = today = '?';
             latest = null;
             statusCounts = new Map();
+            lateAll = [];
+            renderLate();
         }
         check(true);
         update();
