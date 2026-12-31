@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         D365 Queue Monitor
 // @namespace    junly
-// @version      3.3
+// @version      3.4
 // @description  D365 queue monitor: new case, transfer, status and SLA alerts, optional Teams messages, custom work hours, configurable queues/statuses
 // @homepageURL  https://github.com/trungLyDal/D365-Queue-Monitor
 // @supportURL   https://github.com/trungLyDal/D365-Queue-Monitor/issues
@@ -62,6 +62,7 @@
         wfdStatuses: ['waiting for detail'],
         teamsMode: 'off',    // 'off' | 'away' | 'always'
         teamsUrl: '',        // Teams workflow link - treat it like a password
+        teamsMention: '',    // work email to @mention on alerts (blank = nobody)
         teamsStatus: false,  // also send status changes
         teamsTitles: false,  // include case titles (off = case number only)
         teamsMoves: true,    // also send transfers between watched queues
@@ -87,7 +88,7 @@
     const STORAGE = {
         hidden: 'd365_monitor_hidden',
         width: 'd365_monitor_width',
-        height: 'd365_monitor_height',
+        height: 'd365_monitor_height_v33',   // new key: the panel got taller
         settings: 'd365_monitor_settings::' + ORG,
         seen: 'd365_monitor_seen_v5::' + ORG,
         collapsed: 'd365_monitor_collapsed',
@@ -140,6 +141,11 @@
             return '';
         }
     }
+    // Sign-in address of the person to @mention
+    function cleanEmail(v) {
+        const s = String(v || '').trim();
+        return s.length <= 200 && /^[^\s@<>"'&]+@[^\s@<>"'&]+\.[^\s@<>"'&]+$/.test(s) ? s : '';
+    }
     function loadSettings() {
         const raw = GM_getValue(STORAGE.settings, null) || {};
         const scope = ['member', 'all', 'selected'].includes(raw.scope)
@@ -161,6 +167,7 @@
             teamsMode: ['off', 'away', 'always'].includes(raw.teamsMode)
                 ? raw.teamsMode : DEFAULTS.teamsMode,
             teamsUrl: cleanTeamsUrl(raw.teamsUrl),
+            teamsMention: cleanEmail(raw.teamsMention),
             teamsStatus: raw.teamsStatus === true,
             teamsTitles: raw.teamsTitles === true,
             teamsMoves: cleanBool(raw.teamsMoves, DEFAULTS.teamsMoves),
@@ -311,6 +318,7 @@
             font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
+        .stat-value.time { font-size: 13px; line-height: 23px; letter-spacing: -.3px; }
         .stat-name { color: #929bad; font-size: 9px; margin-top: 3px; }
         .progress-heading {
             display: flex; justify-content: space-between;
@@ -548,7 +556,7 @@
                 </div>
                 <div class="stat">
                     <div class="stat-icon">◷</div>
-                    <div class="stat-value" id="latest">?</div>
+                    <div class="stat-value time" id="latest">?</div>
                     <div class="stat-name">Latest case</div>
                 </div>
                 <div class="stat">
@@ -572,7 +580,7 @@
             </div>
 
             <div class="controls">
-                <button class="control-btn" id="pause">Ⅱ Pause grid refresh</button>
+                <button class="control-btn" id="pause" title="Only stops the grid refresh. Counts and alerts keep running.">Ⅱ Pause grid</button>
                 <button class="control-btn secondary" id="refresh">↻ Refresh now</button>
             </div>
 
@@ -694,6 +702,13 @@
                     chat", then paste its link here. To message only yourself,
                     edit the workflow's "Post card" step: Post in = "Chat with
                     Flow bot", Recipient = you.
+                </div>
+                <label class="s-label" for="s-teams-mention">@mention me (optional)</label>
+                <input class="s-input" id="s-teams-mention" type="email"
+                    autocomplete="off" placeholder="your work email">
+                <div class="s-hint">
+                    Puts your @name at the start of each alert so Teams pings you.
+                    Leave blank for no ping.
                 </div>
                 <label class="s-check">
                     <input type="checkbox" id="s-daily"> Start-of-day "still running" message
@@ -904,6 +919,7 @@
         $('high').textContent = highCount;
         $('today').textContent = today;
         $('latest').textContent = ago(latest);
+        $('latest').title = latest ? latest.toLocaleString() : '';
         $('count').textContent = count;
 
         // MINIMIZED VIEW
@@ -941,7 +957,7 @@
         $('last').textContent = 'Last refresh: ' + last;
         $('status').textContent = status;
         $('status').className = 'status' + statusClass;
-        $('pause').textContent = paused ? '▶ Resume grid refresh' : 'Ⅱ Pause grid refresh';
+        $('pause').textContent = paused ? '▶ Resume grid' : 'Ⅱ Pause grid';
     }
 
     // ==========================================================
@@ -1143,16 +1159,31 @@
     const mdSafe = v => String(v).replace(/\[/g, '(').replace(/\]/g, ')')
         .replace(/[*`~<>\\]/g, '').replace(/\s+/g, ' ');
 
-    function teamsCard(title, lines, url) {
+    // "jane.doe@contoso.com" -> "Jane Doe"
+    const mentionName = email => mdSafe(email.split('@')[0].split(/[._-]+/)
+        .filter(Boolean).map(p => p[0].toUpperCase() + p.slice(1)).join(' ')) || 'You';
+
+    function teamsCard(title, lines, url, mention) {
+        // Teams needs the same <at> text in the title and in the entity
+        const at = mention ? '<at>' + mentionName(mention) + '</at>' : '';
         const card = {
             $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
             type: 'AdaptiveCard',
             version: '1.4',
             body: [
-                { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Medium', wrap: true },
+                { type: 'TextBlock', text: (at ? at + ' ' : '') + title, weight: 'Bolder', size: 'Medium', wrap: true },
                 ...lines.map(text => ({ type: 'TextBlock', text, wrap: true, spacing: 'Small' }))
             ]
         };
+        if (at) {
+            card.msteams = {
+                entities: [{
+                    type: 'mention',
+                    text: at,
+                    mentioned: { id: mention, name: mentionName(mention) }
+                }]
+            };
+        }
         if (url) card.actions = [{ type: 'Action.OpenUrl', title: 'Open case', url }];
         return {
             type: 'message',
@@ -1240,7 +1271,8 @@
         try {
             await postTeams(settings.teamsUrl, teamsCard(
                 'D365 queue: ' + summarize(list), lines,
-                cases.length === 1 ? caseUrl(cases[0].id) : ''));
+                cases.length === 1 ? caseUrl(cases[0].id) : '',
+                settings.teamsMention));
             GM_setValue(STORAGE.outbox, []);
             teamsError = '';
         } catch (err) {
@@ -1303,7 +1335,9 @@
             }
             try {
                 await postTeams(settings.teamsUrl,
-                    teamsCard('Queue Monitor is running', lines));
+                    // Only ping when something came in while you were off
+                    teamsCard('Queue Monitor is running', lines, '',
+                        teams.length ? settings.teamsMention : ''));
                 teamsError = '';
             } catch (err) {
                 // Try again at the next check, without repeating the pop-up
@@ -1784,6 +1818,7 @@
         $('s-teams-moves').checked = s.teamsMoves;
         $('s-teams-mode').value = s.teamsMode;
         $('s-teams-url').value = s.teamsUrl;
+        $('s-teams-mention').value = s.teamsMention;
         $('s-teams-status').checked = s.teamsStatus;
         $('s-teams-titles').checked = s.teamsTitles;
         $('s-teams-result').textContent = '';
@@ -1828,10 +1863,15 @@
             out.textContent = 'Paste the full workflow link from Teams first.';
             return;
         }
+        const mention = cleanEmail($('s-teams-mention').value);
+        if ($('s-teams-mention').value.trim() && !mention) {
+            out.textContent = 'Check the email address under "@mention me".';
+            return;
+        }
         out.textContent = 'Sending...';
         try {
             await postTeams(url, teamsCard('D365 Queue Monitor test',
-                ['If you can read this, Teams messages are working.']));
+                ['If you can read this, Teams messages are working.'], '', mention));
             out.textContent = 'Accepted by the workflow. If it shows up in Teams, ' +
                 'press Save. If not, open the workflow\'s run history to see why.';
         } catch (err) {
@@ -1960,8 +2000,12 @@
     $('s-queue-search').addEventListener('input', renderQueueList);
     $('s-cancel').addEventListener('click', closeSettings);
     $('s-reset').addEventListener('click', () => {
-        // Keep the Teams link so it doesn't have to be created again
-        fillForm({ ...DEFAULTS, teamsUrl: settings.teamsUrl });
+        // Keep the Teams link and email so they don't have to be set up again
+        fillForm({
+            ...DEFAULTS,
+            teamsUrl: settings.teamsUrl,
+            teamsMention: settings.teamsMention
+        });
         $('s-error').textContent = 'Defaults loaded - press Save to apply.';
     });
 
@@ -2001,6 +2045,12 @@
             return;
         }
 
+        const teamsMention = cleanEmail($('s-teams-mention').value);
+        if (teamsMode !== 'off' && $('s-teams-mention').value.trim() && !teamsMention) {
+            $('s-error').textContent = 'Check the email address under "@mention me".';
+            return;
+        }
+
         const saved = {
             scope,
             queues: [...picked].map(([id, name]) => ({ id, name }))
@@ -2012,6 +2062,7 @@
             wfdStatuses,
             teamsMode,
             teamsUrl,
+            teamsMention,
             teamsStatus: $('s-teams-status').checked,
             teamsTitles: $('s-teams-titles').checked,
             teamsMoves: $('s-teams-moves').checked,
