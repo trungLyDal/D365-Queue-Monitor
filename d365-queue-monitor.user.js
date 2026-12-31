@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         D365 Queue Monitor
 // @namespace    junly
-// @version      3.4
-// @description  D365 queue monitor: new case, transfer, status and SLA alerts, optional Teams messages, custom work hours, configurable queues/statuses
+// @version      3.5
+// @description  D365 queue monitor: new case, transfer, status and SLA alerts, optional Teams messages, custom work hours, Canadian statutory holidays, configurable queues/statuses
 // @homepageURL  https://github.com/trungLyDal/D365-Queue-Monitor
 // @supportURL   https://github.com/trungLyDal/D365-Queue-Monitor/issues
 // @updateURL    https://raw.githubusercontent.com/trungLyDal/D365-Queue-Monitor/main/d365-queue-monitor.user.js
@@ -42,6 +42,7 @@
     const AWAY_MS = 5 * 60 * 1000;      // no mouse/keyboard in D365 = away
     const TEAMS_LINES = 10;             // max cases listed in one Teams message
     const TEAMS_KEEP_MS = 2 * 60 * 60 * 1000;   // stop retrying after this
+    const GONE_MS = 30 * 24 * 60 * 60 * 1000;   // remember cases that left this long
     const RECENT_MAX = 20;              // recent alerts kept in the panel
     const STALE_MS = 3 * 60 * 1000;     // no good check for this long = STALE
     // Grid pages where the Refresh button is clicked automatically
@@ -76,6 +77,8 @@
         hoursStart: '08:00',
         hoursEnd: '16:00',   // earlier than the start = overnight shift
         tz: '',              // '' = this computer's time zone
+        holidays: '',        // province code, e.g. 'ON' ('' = none)
+        daysOff: [],         // extra days off, 'YYYY-MM-DD'
         quietPopups: true    // the hours also apply to desktop pop-ups
     };
 
@@ -91,6 +94,7 @@
         height: 'd365_monitor_height_v33',   // new key: the panel got taller
         settings: 'd365_monitor_settings::' + ORG,
         seen: 'd365_monitor_seen_v5::' + ORG,
+        gone: 'd365_monitor_gone::' + ORG,       // cases that left the queues
         collapsed: 'd365_monitor_collapsed',
         active: 'd365_monitor_last_active',
         recent: 'd365_monitor_recent::' + ORG,
@@ -130,6 +134,95 @@
             return '';
         }
     }
+
+    // ==========================================================
+    // STATUTORY HOLIDAYS (worked out from each holiday's rule, so
+    // there are no yearly dates to update). Lists follow each
+    // province's employment standards law.
+    // ==========================================================
+    const pad2 = n => String(n).padStart(2, '0');
+    const ymd = (y, m, d) => y + '-' + pad2(m) + '-' + pad2(d);
+    // Weekday of a calendar date, 0 = Sunday
+    const weekdayOf = (y, m, d) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const nthMonday = (y, m, n) =>
+        ymd(y, m, 1 + (8 - weekdayOf(y, m, 1)) % 7 + (n - 1) * 7);
+    function goodFriday(y) {
+        // Easter Sunday (Gregorian calendar), minus two days
+        const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+        const h = (19 * a + b - Math.floor(b / 4) -
+            Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+        const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+        const m = Math.floor((a + 11 * h + 22 * l) / 451);
+        const n = h + l - 7 * m + 114;
+        return new Date(Date.UTC(y, Math.floor(n / 31) - 1, n % 31 + 1 - 2))
+            .toISOString().slice(0, 10);
+    }
+    const HOLIDAYS = {
+        newYear: ["New Year's Day", y => ymd(y, 1, 1)],
+        family: ['Family Day', y => nthMonday(y, 2, 3)],
+        goodFriday: ['Good Friday', goodFriday],
+        // The Monday before May 25
+        victoria: ['Victoria Day', y => ymd(y, 5, 24 - (weekdayOf(y, 5, 24) + 6) % 7)],
+        indigenous: ['National Indigenous Peoples Day', y => ymd(y, 6, 21)],
+        stJean: ['National Holiday (Saint-Jean-Baptiste)', y => ymd(y, 6, 24)],
+        canada: ['Canada Day', y => ymd(y, 7, 1)],
+        nunavut: ['Nunavut Day', y => ymd(y, 7, 9)],
+        august: ['Civic Holiday', y => nthMonday(y, 8, 1)],
+        discovery: ['Discovery Day', y => nthMonday(y, 8, 3)],
+        labour: ['Labour Day', y => nthMonday(y, 9, 1)],
+        truth: ['National Day for Truth and Reconciliation', y => ymd(y, 9, 30)],
+        thanksgiving: ['Thanksgiving', y => nthMonday(y, 10, 2)],
+        remembrance: ['Remembrance Day', y => ymd(y, 11, 11)],
+        christmas: ['Christmas Day', y => ymd(y, 12, 25)],
+        boxing: ['Boxing Day', y => ymd(y, 12, 26)]
+    };
+    // code: [name, holidays besides the five every list has, local names]
+    const EVERYWHERE = ['newYear', 'goodFriday', 'canada', 'labour', 'christmas'];
+    const REGIONS = {
+        AB: ['Alberta', ['family', 'victoria', 'thanksgiving', 'remembrance']],
+        BC: ['British Columbia', ['family', 'victoria', 'august', 'truth',
+            'thanksgiving', 'remembrance'], { august: 'B.C. Day' }],
+        MB: ['Manitoba', ['family', 'victoria', 'truth', 'thanksgiving'],
+            { family: 'Louis Riel Day', truth: 'Orange Shirt Day' }],
+        NB: ['New Brunswick', ['family', 'august', 'remembrance'],
+            { august: 'New Brunswick Day' }],
+        NL: ['Newfoundland and Labrador', ['remembrance'], { canada: 'Memorial Day' }],
+        NT: ['Northwest Territories', ['victoria', 'indigenous', 'august', 'truth',
+            'thanksgiving', 'remembrance']],
+        NS: ['Nova Scotia', ['family'], { family: 'Heritage Day' }],
+        NU: ['Nunavut', ['victoria', 'nunavut', 'august', 'truth',
+            'thanksgiving', 'remembrance']],
+        ON: ['Ontario', ['family', 'victoria', 'thanksgiving', 'boxing']],
+        PE: ['Prince Edward Island', ['family', 'truth', 'remembrance'],
+            { family: 'Islander Day' }],
+        QC: ['Quebec', ['victoria', 'stJean', 'thanksgiving'],
+            { victoria: "National Patriots' Day" }],
+        SK: ['Saskatchewan', ['family', 'victoria', 'august', 'thanksgiving',
+            'remembrance'], { august: 'Saskatchewan Day' }],
+        YT: ['Yukon', ['victoria', 'indigenous', 'discovery', 'truth',
+            'thanksgiving', 'remembrance']],
+        CA: ['Federally regulated workplaces', ['victoria', 'truth',
+            'thanksgiving', 'remembrance', 'boxing']]
+    };
+    const cleanRegion = v =>
+        typeof v === 'string' && Object.hasOwn(REGIONS, v) ? v : '';
+    // [{ date: 'YYYY-MM-DD', name }] for one year, in date order
+    function holidaysIn(region, year) {
+        if (!region) return [];
+        const [, more, names = {}] = REGIONS[region];
+        return [...EVERYWHERE, ...more]
+            .map(k => ({ date: HOLIDAYS[k][1](year), name: names[k] || HOLIDAYS[k][0] }))
+            .sort((a, b) => a.date < b.date ? -1 : 1);
+    }
+    function isDate(v) {
+        const m = /^(20\d\d)-(\d\d)-(\d\d)$/.exec(v);
+        if (!m) return false;
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        return d.toISOString().slice(0, 10) === v;
+    }
+    const cleanDates = v => Array.isArray(v)
+        ? [...new Set(v)].filter(isDate).sort().slice(0, 100) : [];
+
     // Only Microsoft workflow addresses are accepted
     function cleanTeamsUrl(v) {
         try {
@@ -182,6 +275,8 @@
             hoursStart: cleanTime(raw.hoursStart, DEFAULTS.hoursStart),
             hoursEnd: cleanTime(raw.hoursEnd, DEFAULTS.hoursEnd),
             tz: cleanZone(raw.tz),
+            holidays: cleanRegion(raw.holidays),
+            daysOff: cleanDates(raw.daysOff),
             quietPopups: cleanBool(raw.quietPopups, DEFAULTS.quietPopups)
         };
     }
@@ -374,6 +469,7 @@
             color: #c9d2e3; font-size: 10px; line-height: 1.45; text-decoration: none;
         }
         .recent-item.new { border-left-color: #60a5fa; }
+        .recent-item.back { border-left-color: #a78bfa; }
         .recent-item.moved { border-left-color: #34d399; }
         .recent-item.sla { border-left-color: #f87171; }
         .recent-item:hover { background: #2a3142; }
@@ -675,6 +771,15 @@
                 <input class="s-input" type="time" id="s-end" aria-label="End time">
             </div>
             <select class="s-input" id="s-tz" aria-label="Time zone" style="margin-top:6px"></select>
+            <label class="s-label" for="s-holidays">Statutory holidays off</label>
+            <select class="s-input" id="s-holidays"></select>
+            <div class="s-hint" id="s-holidays-next"></div>
+            <label class="s-label" for="s-days-off">Other days off (optional)</label>
+            <textarea class="s-input" id="s-days-off" rows="2" placeholder="2027-12-27"></textarea>
+            <div class="s-hint">
+                One date per line, as YYYY-MM-DD. Use this for vacation, company
+                days, or the day you get when a holiday lands on a weekend.
+            </div>
             <label class="s-check">
                 <input type="checkbox" id="s-only-hours"> Only alert me during these hours
             </label>
@@ -682,7 +787,7 @@
                 <input type="checkbox" id="s-quiet-popups"> Apply to desktop pop-ups too
             </label>
             <div class="s-hint">
-                Anything that arrives outside these hours is saved and sent as
+                Anything that arrives outside these hours or on a day off is saved and sent as
                 one summary when your next workday starts. For a night shift,
                 set an end time earlier than the start. Same start and end = all day.
             </div>
@@ -952,7 +1057,8 @@
             slaError ? 'SLA warnings unavailable: ' + slaError : ''
         ].filter(Boolean).join(' ');
         $('hours').textContent = alertsOn() ? ''
-            : 'Outside work hours: alerts are being saved for your next workday.';
+            : (dayOffName(zoneParts(Date.now()).date) || 'Outside work hours') +
+                ': alerts are being saved for your next workday.';
 
         $('last').textContent = 'Last refresh: ' + last;
         $('status').textContent = status;
@@ -985,20 +1091,29 @@
     }
     const toMins = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 
+    // Name of the holiday or day off on a date, or ''
+    function dayOffName(date) {
+        const holiday = holidaysIn(settings.holidays, Number(date.slice(0, 4)))
+            .find(h => h.date === date);
+        return holiday ? holiday.name : settings.daysOff.includes(date) ? 'Day off' : '';
+    }
+    const worksOn = p => settings.days.includes(p.day) && !dayOffName(p.date);
+
     // The date the current shift started, or '' outside work hours
     function shiftKey(ms = Date.now()) {
         const p = zoneParts(ms);
         const start = toMins(settings.hoursStart);
         const end = toMins(settings.hoursEnd);
-        const worksToday = settings.days.includes(p.day);
+        const worksToday = worksOn(p);
         if (start === end) return worksToday ? p.date : '';
         if (start < end) {
             return worksToday && p.mins >= start && p.mins < end ? p.date : '';
         }
         // Overnight shift: after midnight it still belongs to yesterday
         if (p.mins >= start) return worksToday ? p.date : '';
-        if (p.mins < end && settings.days.includes((p.day + 6) % 7)) {
-            return zoneParts(ms - (p.mins + 180) * 60000).date;
+        if (p.mins < end) {
+            const yesterday = zoneParts(ms - (p.mins + 180) * 60000);
+            if (worksOn(yesterday)) return yesterday.date;
         }
         return '';
     }
@@ -1082,19 +1197,23 @@
     }
     const changeText = a =>
         (a.kind === 'new' ? 'New [' + a.to + ']'
-            : a.kind === 'moved' ? 'Moved: ' + a.from + ' → ' + a.to
-                : a.kind === 'sla' ? 'SLA due ' + clock(a.due) + ': ' + a.from
-                    : a.from + ' → ' + a.to) +
+            : a.kind === 'back' ? 'Back in queue [' + a.to + ']'
+                : a.kind === 'moved' ? 'Moved: ' + a.from + ' → ' + a.to
+                    : a.kind === 'sla' ? 'SLA due ' + clock(a.due) + ': ' + a.from
+                        : a.from + ' → ' + a.to) +
         (a.high ? ' · HIGH' : '');
 
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
     function summarize(list) {
         const n = kind => list.filter(a => a.kind === kind).length;
-        const high = list.filter(a => a.kind === 'new' && a.high).length;
+        const high = kind => {
+            const h = list.filter(a => a.kind === kind && a.high).length;
+            return h ? ' (' + h + ' high priority)' : '';
+        };
         return [
             n('sla') && n('sla') + ' SLA due soon',
-            n('new') && plural(n('new'), 'new case', 'new cases') +
-                (high ? ' (' + high + ' high priority)' : ''),
+            n('new') && plural(n('new'), 'new case', 'new cases') + high('new'),
+            n('back') && plural(n('back'), 'case back', 'cases back') + high('back'),
             n('moved') && plural(n('moved'), 'transfer', 'transfers'),
             n('status') && plural(n('status'), 'status change', 'status changes'),
             n('error') && 'monitor stopped'
@@ -1516,8 +1635,8 @@
         return out;
     }
 
-    // High priority first, then SLA, new, transfers, status changes
-    const KIND_ORDER = ['sla', 'new', 'moved', 'status'];
+    // High priority first, then SLA, new, back, transfers, status changes
+    const KIND_ORDER = ['sla', 'new', 'back', 'moved', 'status'];
     const sortAlerts = list => list.sort((a, b) =>
         Number(b.high) - Number(a.high) ||
         KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
@@ -1718,6 +1837,15 @@
             const stored = GM_getValue(STORAGE.seen, null);
             GM_setValue(STORAGE.seen, { sig, cases: snapshot });
 
+            // Cases that left these queues, so a return isn't called new
+            const past = GM_getValue(STORAGE.gone, null);
+            const gone = {};
+            if (past && past.sig === sig) {
+                Object.keys(past.cases || {}).forEach(id => {
+                    if (Date.now() - past.cases[id] < GONE_MS) gone[id] = past.cases[id];
+                });
+            }
+
             const events = newSlaWarnings(timers, cases);
 
             // First run, or the watched scope changed: baseline only, no alert
@@ -1729,8 +1857,16 @@
                     !(i['c.incidentid'] in seen) &&
                     (!truncated || Date.now() -
                         (entered.get(i['c.incidentid']) || 0) < 30 * 60 * 1000));
-                freshCases.forEach(item =>
-                    events.push({ kind: 'new', item, from: '', to: statusOf(item) }));
+                freshCases.forEach(item => events.push({
+                    kind: item['c.incidentid'] in gone ? 'back' : 'new',
+                    item, from: '', to: statusOf(item)
+                }));
+                // An incomplete list can't prove that a case left
+                if (!truncated) {
+                    Object.keys(seen).forEach(id => {
+                        if (!(id in snapshot)) gone[id] = Date.now();
+                    });
+                }
                 uniqueCases.forEach(item => {
                     const id = item['c.incidentid'];
                     const prev = seen[id];
@@ -1753,6 +1889,8 @@
                     }
                 });
             }
+            Object.keys(snapshot).forEach(id => { delete gone[id]; });
+            GM_setValue(STORAGE.gone, { sig, cases: gone });
             raiseAlerts(events);
             current = cases;
 
@@ -1812,6 +1950,8 @@
         $('s-start').value = s.hoursStart;
         $('s-end').value = s.hoursEnd;
         fillZones(s.tz);
+        fillHolidays(s.holidays);
+        $('s-days-off').value = s.daysOff.join('\n');
         $('s-only-hours').checked = s.onlyHours;
         $('s-quiet-popups').checked = s.quietPopups;
         $('s-daily').checked = s.daily;
@@ -1849,6 +1989,30 @@
             box.appendChild(option);
         });
         box.value = selected;
+    }
+
+    function fillHolidays(selected) {
+        const box = $('s-holidays');
+        box.textContent = '';
+        ['', ...Object.keys(REGIONS)].forEach(code => {
+            const option = document.createElement('option');
+            option.value = code;
+            option.textContent = code ? REGIONS[code][0] : 'None';
+            box.appendChild(option);
+        });
+        box.value = selected;
+        showNextHolidays();
+    }
+    // Show the next few dates so the choice is easy to check
+    function showNextHolidays() {
+        const region = cleanRegion($('s-holidays').value);
+        const now = zoneParts(Date.now()).date;
+        const year = Number(now.slice(0, 4));
+        const next = [...holidaysIn(region, year), ...holidaysIn(region, year + 1)]
+            .filter(h => h.date >= now).slice(0, 3);
+        $('s-holidays-next').textContent = next.length
+            ? 'Next: ' + next.map(h => h.name + ' (' + h.date + ')').join(', ')
+            : 'Pick a province or territory to skip alerts on its holidays.';
     }
 
     function syncTeamsBox() {
@@ -1996,6 +2160,7 @@
     });
     $('s-scope').addEventListener('change', syncScopeBox);
     $('s-teams-mode').addEventListener('change', syncTeamsBox);
+    $('s-holidays').addEventListener('change', showNextHolidays);
     $('s-teams-test').addEventListener('click', testTeams);
     $('s-queue-search').addEventListener('input', renderQueueList);
     $('s-cancel').addEventListener('click', closeSettings);
@@ -2034,6 +2199,18 @@
         }
         if (!ipStatuses.length || !wfdStatuses.length || !holdStatuses.length) {
             $('s-error').textContent = 'Each group needs at least one status.';
+            return;
+        }
+
+        const datesTyped = $('s-days-off').value.split(/[\s,]+/).filter(Boolean);
+        const badDate = datesTyped.find(d => !isDate(d));
+        if (badDate) {
+            $('s-error').textContent = 'Check this day off: "' + badDate.slice(0, 20) +
+                '". Use YYYY-MM-DD, e.g. 2027-12-27.';
+            return;
+        }
+        if (new Set(datesTyped).size > 100) {
+            $('s-error').textContent = 'Enter 100 days off or fewer.';
             return;
         }
 
@@ -2076,6 +2253,8 @@
             hoursStart,
             hoursEnd,
             tz: $('s-tz').value,
+            holidays: $('s-holidays').value,
+            daysOff: datesTyped,
             quietPopups: $('s-quiet-popups').checked
         };
         GM_setValue(STORAGE.settings, saved);
