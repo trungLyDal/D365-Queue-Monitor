@@ -4,7 +4,7 @@ A Tampermonkey userscript for **Dynamics 365 Customer Service** that watches you
 
 It works for **any queue and any D365 org**. It uses your own D365 sign-in, so each person only sees the queues and cases they already have access to. Everything can be adjusted from the panel's **⚙ Settings** screen, with no code editing needed.
 
-<img src="images/ExampleView.png" width="330" alt="Queue Monitor panel with counts and recent alerts (sample data)">
+<img src="images/ExampleView.png" width="660" alt="Queue Monitor panel: the Alerts tab in dark mode and the Waiting tab in light mode (sample data)">
 
 ---
 
@@ -16,12 +16,13 @@ It works for **any queue and any D365 org**. It uses your own D365 sign-in, so e
 - **Work hours:** only get alerts on the days and hours you choose. Anything that arrives outside them is saved and sent as one summary when your next workday starts.
 - **Holidays:** pick a Canadian province or territory and its statutory holidays count as days off. You can add your own days off too.
 - **Teams messages (optional):** always, or only when you're away from D365. A start-of-day message confirms the monitor is running. You choose which alerts @mention you.
-- **Recent alerts:** the last 20 alerts in the panel, each linked to its case.
+- **At a glance:** the total, a colour bar showing how your cases split, and two tabs: **Alerts** (the last 20) and **Waiting** (cases waiting too long). Each row opens its case.
 - **Auto-refresh:** clicks the D365 grid **Refresh** button every 60 seconds while you're on a queue view.
 - **Background checks:** keeps checking every minute even when you're on another D365 page.
 - **Settings screen (⚙):** choose which queues to watch, whose items to count, which statuses count as IP / WFD / HOLD, your work hours, and Teams messages.
 - **Minimize options:** collapse (−) to a compact row of numbers, or hide (×) to a small tab that still shows IP / WFD / HOLD / Active.
-- **Remembers settings:** panel size, collapsed or hidden state and your settings are saved. Settings are kept separately for each D365 org (e.g. production and sandbox).
+- **Light and dark mode:** click the sun or moon button at the bottom of the panel to switch.
+- **Remembers settings:** panel size, light or dark mode, collapsed or hidden state and your settings are saved. Settings are kept separately for each D365 org (e.g. production and sandbox).
 
 <img src="images/Tab.png" width="350" alt="Queue Monitor collapsed to a row of numbers, and hidden to a small tab (sample data)">
 
@@ -105,7 +106,7 @@ So the **IP** number on the panel matches the rows in this view. The difference 
 
 ## Settings (⚙ on the panel)
 
-Click **⚙** in the panel header, or open the Tampermonkey menu and choose **⚙ Queue Monitor settings**. Settings are grouped into sections; click a heading to open it. Click **Save** to apply. The panel runs a new check straight away.
+Click **⚙** in the panel header, or open the Tampermonkey menu and choose **⚙ Queue Monitor settings**. Settings are grouped into sections, with your current choice beside most headings. Click a heading to open it. Click **Save** to apply. The panel runs a new check straight away.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -133,7 +134,7 @@ Settings are saved per browser and per D365 org. If you have D365 open in more t
 > Changing **which queues** are watched starts a new baseline: the next check records the cases and doesn't alert. Alerts continue from the check after that.
 
 ### Waiting too long
-Once per workday, at your first check after work starts, you get a list of cases that have been in the same **Group 2** (WFD) or **Group 3** (HOLD) status for the number of days you choose. It's one desktop notification, plus a section in the start-of-day Teams message if Teams is on. The full list is always in the panel; click it to open.
+Once per workday, at your first check after work starts, you get a list of cases that have been in the same **Group 2** (WFD) or **Group 3** (HOLD) status for the number of days you choose. It's one desktop notification, plus a section in the start-of-day Teams message if Teams is on. The full list is always in the panel's **Waiting** tab.
 
 - By default you only see **your** cases: ones you own, or ones where you're in *Worked By* on the queue item. To include everyone's, click **Show everyone's** on the list or change it in ⚙ Settings → **Reminders**. The choice also applies to the notification and the Teams message.
 - Days are calendar days, so weekends and holidays count.
@@ -142,7 +143,7 @@ Once per workday, at your first check after work starts, you get a list of cases
 
 ### Work hours
 - For a night shift, set an end time **earlier** than the start. The same start and end time means all day.
-- Outside your hours, alerts still appear under **Recent alerts** in the panel.
+- Outside your hours, alerts still appear in the panel's **Alerts** tab.
 - On a holiday or day off, alerts are saved the same way and sent when your next workday starts. A night shift belongs to the day it starts.
 - The summary at the start of your workday only lists cases that are still in your watched queues.
 
@@ -281,13 +282,13 @@ Everything found in one check is combined into a single notification. If the que
 | No alert right after installing or changing queues | Expected. The first check only records a baseline. Alerts start from the next check. |
 | Panel shows **ERROR / Session expired** | Your D365 sign-in timed out. Reload the page. |
 | IP, WFD or HOLD shows 0 when it shouldn't | Your Status Reason labels differ. Check **Statuses in your current scope** in ⚙ Settings. |
-| "Last refresh: Button not found" | D365 changed its Refresh button label. Counts and alerts still work; only the grid auto-refresh is affected. |
+| "Grid refresh: button not found" | D365 changed its Refresh button label. Counts and alerts still work; only the grid auto-refresh is affected. |
 | "Can't tell which cases are yours" | D365 didn't return your user ID. Until it does, everyone's waiting cases are shown. If you chose to be pinged for cases assigned to you, every alert pings you so nothing is missed. |
 | "SLA warnings unavailable" | Your account may not be able to read SLA data. Everything else still works. You can turn SLA warnings off in ⚙ Settings. |
 | Teams test is accepted but never arrives | Open the workflow's run history. "Call made for a thread which is not a ChatThread" means it's posting to your own "(You)" chat. Use **Chat with Flow bot** instead (see *Teams messages*, step 4). |
 | Your name isn't highlighted, or no ping | Use the email you sign in to Teams with. In Teams, check **Settings → Notifications and activity** and make sure @mentions show as a banner. |
 | "The workflow refused it" | The workflow's trigger must allow **Anyone**. |
-| Panel is squashed or tiny | Drag the grey corner to resize it. The new size is saved. |
+| Panel is squashed or tiny | Drag its **top-left corner** to resize it. The new size is saved. Double-click the corner for the normal size. |
 | Counts don't match a D365 view | D365 views apply their own filters. Compare the view's filters with your ⚙ Settings (see *My setup*). |
 
 ---
@@ -297,7 +298,7 @@ Everything found in one check is combined into a single notification. If the que
 - A case that left your queues more than 30 days ago, or before you installed v3.5, is alerted as **new** when it comes back.
 - Resolved or removed cases drop out silently (no alert).
 - If the browser was closed, the first check afterwards alerts on everything that changed since the last check, combined into one notification.
-- **Pause grid** only stops the grid auto-refresh. Counts and alerts keep running.
+- The **pause** button only stops the grid auto-refresh. Counts and alerts keep running.
 - Each open D365 tab runs its own checks. Alerts aren't duplicated between tabs.
 - The script stops while the tab is asleep or closed. It only runs while D365 is open and your computer is awake. If the start-of-day Teams message doesn't arrive, check that it's running.
 - Teams can fail after the workflow accepts a message. The script can't detect that.
@@ -314,7 +315,7 @@ Tampermonkey's local storage holds your settings (including the Teams webhook li
 
 Nothing is sent anywhere else **unless you turn on Teams messages**. Those go to the workflow link you provide and contain the case number, status, priority, queue, SLA details, days waiting and a case link, plus your work email if you set **@mention me**. Case titles are only included if you turn that on.
 
-Alerts show case numbers and titles, which can appear on a shared screen and stay in the Windows notification centre.
+The panel and desktop alerts show case numbers and titles, which can appear on a shared screen. Desktop alerts also stay in the Windows notification centre.
 
 If you install from this repo's Raw link, Tampermonkey may auto-update the script. Only install from a source you trust, and review updates before accepting them.
 
