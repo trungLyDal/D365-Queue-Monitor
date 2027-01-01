@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         D365 Queue Monitor
 // @namespace    junly
-// @version      3.7
+// @version      3.9
 // @description  D365 queue monitor: new case, transfer, status and SLA alerts, waiting-too-long reminder, optional Teams messages, custom work hours, Canadian statutory holidays, configurable queues/statuses
 // @homepageURL  https://github.com/trungLyDal/D365-Queue-Monitor
 // @supportURL   https://github.com/trungLyDal/D365-Queue-Monitor/issues
@@ -94,8 +94,10 @@
     const ORG = location.host.toLowerCase();
     const STORAGE = {
         hidden: 'd365_monitor_hidden',
-        width: 'd365_monitor_width',
-        height: 'd365_monitor_height_v33',   // new key: the panel got taller
+        width: 'd365_monitor_width_v38',     // new keys: new layout
+        height: 'd365_monitor_height_v38',
+        tab: 'd365_monitor_tab',
+        theme: 'd365_monitor_theme',         // 'dark' | 'light'
         settings: 'd365_monitor_settings::' + ORG,
         seen: 'd365_monitor_seen_v5::' + ORG,
         gone: 'd365_monitor_gone::' + ORG,       // cases that left the queues
@@ -349,292 +351,358 @@
     shadow.innerHTML = `
     <style>
         * { box-sizing: border-box; }
+        /* DARK (default) */
+        :host {
+            color-scheme: dark;
+            --bg: #151a23; --surface: #242b38; --raised: #333c4d; --line: #3a4456;
+            --edge: #77849c; --thumb: #8592ab;
+            --text: #ffffff; --soft: #e1e6ef; --muted: #bcc5d4;
+            --ip: #74b6ff; --wfd: #f7c04f; --hold: #c2aeff; --rest: #77849c;
+            --good: #5fe394; --bad: #ffa0a0; --late: #ff9f5a; --moved: #45dfa8;
+            --link: #8cc3ff; --ip-text: #8cc3ff; --wfd-text: #f7c04f; --hold-text: #cdbcff;
+            --warn-text: #ffe3a8; --btn: #74b6ff; --on-btn: #0b1728; --on-late: #1f1204;
+            --good-bg: #1c3a2e; --bad-bg: #49303a; --wait-bg: #40392c;
+            --shadow: 0 1px 2px rgba(0,0,0,.3), 0 14px 40px rgba(10,14,25,.38);
+        }
+        /* LIGHT */
+        :host(.light) {
+            color-scheme: light;
+            --bg: #ffffff; --surface: #f1f4f8; --raised: #dfe5ee; --line: #d3dae4;
+            --edge: #7c889b; --thumb: #7c889b;
+            --text: #161b24; --soft: #333c4b; --muted: #515c6e;
+            --ip: #2b7cd3; --wfd: #d99400; --hold: #8560dc; --rest: #8b96a8;
+            --good: #0b6b35; --bad: #b3182a; --late: #b84a00; --moved: #0f8a62;
+            --link: #125aa3; --ip-text: #125aa3; --wfd-text: #845400; --hold-text: #6540bd;
+            --warn-text: #6b4300; --btn: #125aa3; --on-btn: #ffffff; --on-late: #ffffff;
+            --good-bg: #dcf3e5; --bad-bg: #fbe1e4; --wait-bg: #fdefcf;
+            --shadow: 0 1px 2px rgba(20,30,50,.12), 0 12px 32px rgba(20,30,50,.2);
+        }
+        [hidden] { display: none !important; }
+        button, input, select, textarea { font: inherit; color: inherit; }
+        button { cursor: pointer; }
+        :focus-visible { outline: 2px solid var(--ip); outline-offset: 1px; }
+        svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor;
+            stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+        .panel, .restore-tab {
+            font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system,
+                BlinkMacSystemFont, sans-serif;
+            font-size: 13px; line-height: 1.4; letter-spacing: normal;
+            text-align: left; color: var(--text); background: var(--bg);
+            border: 1px solid var(--line);
+            box-shadow: var(--shadow);
+        }
         .panel {
-            width: 270px; min-width: 230px; max-width: 500px;
-            min-height: 56px; max-height: 85vh;
-            resize: both; overflow: auto;
-            background: #171923; color: #f1f3f9;
-            border: 1px solid #34394a; border-radius: 14px;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            box-shadow: 0 12px 40px rgba(0,0,0,.4);
+            position: relative; display: flex; flex-direction: column;
+            width: 360px; height: 600px;
+            min-width: 300px; max-width: min(620px, calc(100vw - 48px));
+            min-height: 340px; max-height: calc(100vh - 48px);
+            border-radius: 14px; overflow: hidden;
         }
-        .panel::-webkit-resizer { background: #64748b; }
-        .panel { overscroll-behavior: contain; }
-        /* Always-visible scroll bars (browsers may hide the normal ones) */
-        .panel::-webkit-scrollbar, .recent-list::-webkit-scrollbar,
-        .s-queue-list::-webkit-scrollbar { width: 10px; height: 10px; }
-        .panel::-webkit-scrollbar-track, .recent-list::-webkit-scrollbar-track,
-        .s-queue-list::-webkit-scrollbar-track { background: #222635; border-radius: 5px; }
-        .panel::-webkit-scrollbar-thumb, .recent-list::-webkit-scrollbar-thumb,
-        .s-queue-list::-webkit-scrollbar-thumb {
-            background: #64748b; border: 2px solid #222635; border-radius: 5px;
-            min-height: 28px;
+
+        /* RESIZE: the panel sits bottom-right, so it grows from top-left */
+        .grip {
+            position: absolute; top: 0; left: 0; width: 18px; height: 18px;
+            z-index: 2; cursor: nwse-resize; touch-action: none;
         }
-        .panel::-webkit-scrollbar-thumb:hover, .recent-list::-webkit-scrollbar-thumb:hover,
-        .s-queue-list::-webkit-scrollbar-thumb:hover { background: #8bbaff; }
-        .panel::-webkit-scrollbar-corner { background: transparent; }
+        .grip::before {
+            content: ''; position: absolute; top: 5px; left: 5px; width: 7px; height: 7px;
+            border-top: 2px solid var(--edge); border-left: 2px solid var(--edge);
+            border-top-left-radius: 5px;
+        }
+        .grip:hover::before { border-color: var(--ip); }
+
+        /* HEADER */
         .header {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 11px; background: #202433;
-            border-bottom: 1px solid #34394a; user-select: none;
+            display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+            padding: 11px 8px 10px 18px; user-select: none;
         }
-        .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-        .logo {
-            width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px;
-            display: grid; place-items: center;
-            background: #293b59; color: #8bbaff; font-size: 17px;
-        }
-        .heading { font-size: 12px; font-weight: 750; letter-spacing: .8px; }
-        .subtitle {
-            font-size: 10px; color: #929bad; margin-top: 2px;
+        .brand { flex: 1; min-width: 0; }
+        .heading { font-size: 15px; font-weight: 650; line-height: 1.25; }
+        .subtitle, .row-text, .foot-text div {
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-            max-width: 130px;
         }
-        .header-right { display: flex; align-items: center; gap: 4px; }
+        .subtitle { font-size: 12px; color: var(--muted); }
         .live {
-            color: #6ee7a5; font-size: 9px; font-weight: 700;
-            letter-spacing: .5px; white-space: nowrap;
+            display: inline-flex; align-items: center; gap: 5px; margin-right: 4px;
+            padding: 2px 8px; border-radius: 20px; font-size: 11px; font-weight: 650;
+            letter-spacing: .3px; color: var(--good); background: var(--good-bg);
         }
         .live::before {
-            content: ''; display: inline-block; width: 6px; height: 6px;
-            background: #4ade80; border-radius: 50%; margin-right: 4px;
-            box-shadow: 0 0 8px #4ade8080;
+            content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
         }
-        .live.bad { color: #fca5a5; }
-        .live.bad::before { background: #f87171; box-shadow: 0 0 8px #f8717180; }
-        .live.wait { color: #fbbf24; }
-        .live.wait::before { background: #fbbf24; box-shadow: 0 0 8px #fbbf2480; }
+        .live.bad { color: var(--bad); background: var(--bad-bg); }
+        .live.wait { color: var(--wfd-text); background: var(--wait-bg); }
         .icon-btn {
-            border: none; background: transparent; color: #9ca6ba;
-            cursor: pointer; font-size: 17px; padding: 3px 6px; border-radius: 5px;
+            display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+            border: none; border-radius: 7px; background: transparent; color: var(--muted);
         }
-        .icon-btn.small { font-size: 14px; }
-        .icon-btn:hover { background: #34394a; color: white; }
-        .hide-btn:hover { background: #572d35; color: #fda4af; }
-        .body { padding: 11px; }
-        .main-stat {
-            background: linear-gradient(135deg, #263650, #222a3a);
-            border: 1px solid #394d6d; border-radius: 10px;
-            padding: 11px; margin-bottom: 9px;
-        }
-        .stat-label { color: #aab8cf; font-size: 9px; font-weight: 700; letter-spacing: .9px; }
-        .main-number {
-            font-size: 32px; font-weight: 750; line-height: 1.3; margin-top: 2px;
-            letter-spacing: -1px; font-variant-numeric: tabular-nums;
-        }
-        .main-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-        .main-number.ip { color: #8bbaff; }
-        .main-description {
-            color: #9caac0; font-size: 10px;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .stats {
-            display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 6px; margin-bottom: 13px;
-        }
-        .stat {
-            background: #222635; border: 1px solid #303546;
-            padding: 8px 7px; border-radius: 8px; min-width: 0;
-        }
-        .stat-icon { font-size: 13px; margin-bottom: 5px; }
-        .stat-value {
-            font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .stat-value.time { font-size: 13px; line-height: 23px; letter-spacing: -.3px; }
-        .stat-name { color: #929bad; font-size: 9px; margin-top: 3px; }
-        .progress-heading {
-            display: flex; justify-content: space-between;
-            margin-bottom: 6px; font-size: 10px;
-        }
-        .muted { color: #929bad; }
-        .progress-track { height: 4px; background: #34394a; border-radius: 10px; overflow: hidden; }
+        .icon-btn:hover, .editing #gear { background: var(--raised); color: var(--text); }
+        .plus, .collapsed .minus, .play, .paused .bars, .moon, :host(.light) .sun { display: none; }
+        .collapsed .plus, .paused .play, :host(.light) .moon { display: block; }
+
+        /* Time until the next grid refresh */
+        .progress-track { flex-shrink: 0; height: 2px; background: var(--line); }
         .progress-fill {
-            height: 100%; width: 0%;
-            background: linear-gradient(90deg, #60a5fa, #818cf8);
-            border-radius: 10px; transition: width .4s linear;
+            height: 100%; width: 0%; background: var(--ip); transition: width .4s linear;
         }
-        .footer {
-            display: flex; justify-content: space-between; align-items: center;
-            margin-top: 13px; padding-top: 10px;
-            border-top: 1px solid #34394a; gap: 5px;
-        }
-        .last-refresh { font-size: 9px; color: #929bad; overflow: hidden; text-overflow: ellipsis; }
-        .status {
-            flex-shrink: 0; font-size: 9px; font-weight: 700;
-            padding: 4px 8px; border-radius: 20px;
-            background: #173b2b; color: #6ee7a5;
-        }
-        .status.paused { background: #44351e; color: #fbbf24; }
-        .status.waiting { background: #2a3142; color: #aab8cf; }
-        .status.error { background: #482626; color: #fca5a5; }
-        .controls { display: flex; gap: 6px; margin-top: 11px; }
-        .control-btn {
-            flex: 1; min-width: 0;
-            border: 1px solid #3c465b; border-radius: 7px;
-            background: #293b59; color: #e5edff;
-            padding: 9px 5px; font-size: 10px; font-weight: 650; cursor: pointer;
-        }
-        .control-btn:hover { background: #354c70; }
-        .control-btn.secondary { background: #252a38; border-color: #3a4050; color: #b5bfd0; }
-        .control-btn.secondary:hover { background: #34394a; }
-        .check-info { margin-top: 9px; font-size: 9px; color: #778197; text-align: center; }
 
-        .warn { color: #fbbf24; font-size: 9px; text-align: center; margin-top: 5px; line-height: 1.5; }
-        .warn:empty { display: none; }
-
-        /* RECENT ALERTS */
-        .recent { margin-top: 11px; padding-top: 9px; border-top: 1px solid #34394a; }
-        .recent-head {
-            display: flex; justify-content: space-between; align-items: center;
-            font-size: 9px; font-weight: 700; letter-spacing: .6px; color: #aab8cf;
+        /* BODY */
+        .body {
+            flex: 1; min-height: 0; display: flex; flex-direction: column;
+            padding: 12px 14px 0; overflow-y: auto; overscroll-behavior: contain;
         }
-        .recent-head .s-link { padding: 0; }
-        .recent-list { max-height: 150px; overflow: auto; margin-top: 5px; }
-        #late-list { max-height: 230px; padding-right: 4px; }
+        .note {
+            flex-shrink: 0; margin-bottom: 10px; padding: 7px 10px; border-radius: 8px;
+            font-size: 12px; color: var(--soft); background: var(--surface);
+            border-left: 3px solid var(--ip);
+        }
+        .note.warn { border-left-color: var(--wfd); color: var(--warn-text); }
+        .note:empty { display: none; }
+
+        /* OVERVIEW: total, how it splits, then the three groups */
+        .total { display: flex; align-items: baseline; gap: 7px; flex-shrink: 0; }
+        .main-number {
+            font-size: 34px; font-weight: 650; line-height: 1; letter-spacing: -1px;
+            font-variant-numeric: tabular-nums;
+        }
+        .total-label { font-size: 13px; color: var(--soft); }
+        .bar {
+            display: flex; gap: 2px; flex-shrink: 0; height: 8px; margin: 10px 0 8px;
+            border-radius: 5px; overflow: hidden; background: var(--raised);
+        }
+        .bar span { flex: 0 0 0; min-width: 0; transition: flex-grow .3s; }
+        .bar .ip { background: var(--ip); }
+        .bar .wfd { background: var(--wfd); }
+        .bar .hold { background: var(--hold); }
+        .bar .rest { background: var(--rest); }
+        .groups, .facts {
+            display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex-shrink: 0;
+        }
+        .groups { gap: 6px; }
+        .group { padding: 7px 10px 8px; border-radius: 9px; background: var(--surface); }
+        .stat-value {
+            font-weight: 650; font-variant-numeric: tabular-nums;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .group .stat-value { font-size: 21px; line-height: 1.25; }
+        .stat-name { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+        .group .stat-name::before {
+            content: ''; width: 7px; height: 7px; border-radius: 2px; background: currentColor;
+        }
+        .group.ip .stat-name::before { background: var(--ip); }
+        .group.wfd .stat-name::before { background: var(--wfd); }
+        .group.hold .stat-name::before { background: var(--hold); }
+        .facts { padding: 10px 10px 11px; gap: 6px; }
+        .facts > div { min-width: 0; }
+        .facts .stat-value { font-size: 14px; }
+        .stat-value.high.some { color: var(--bad); }
+
+        /* TABS + LISTS */
+        .tabs {
+            display: flex; gap: 2px; flex-shrink: 0; padding: 3px;
+            border-radius: 9px; background: var(--surface);
+        }
+        .tab {
+            flex: 1; display: flex; justify-content: center; align-items: center; gap: 6px;
+            padding: 5px 8px; border: none; border-radius: 7px; background: transparent;
+            color: var(--muted); font-weight: 600;
+        }
+        .tab:hover { color: var(--text); }
+        .tab[aria-selected="true"] { background: var(--raised); color: var(--text); }
+        .badge {
+            min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: 12px;
+            line-height: 17px; text-align: center; font-variant-numeric: tabular-nums;
+            color: var(--on-late); background: var(--late);
+        }
+        .badge.zero { color: var(--muted); background: var(--line); }
+        .pane { flex: 1; min-height: 150px; display: flex; flex-direction: column; }
+        .pane-head {
+            display: flex; justify-content: space-between; align-items: center; gap: 8px;
+            flex-shrink: 0; padding: 8px 2px 5px; font-size: 12px; color: var(--muted);
+        }
+        #late { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        .recent-list {
+            flex: 1; min-height: 0; overflow-y: auto; margin-right: -11px; padding: 0 2px 8px 0;
+            scrollbar-gutter: stable;
+        }
         .recent-item {
-            display: block; padding: 5px 6px; margin-bottom: 4px;
-            background: #222635; border-radius: 6px; border-left: 3px solid #fbbf24;
-            color: #c9d2e3; font-size: 10px; line-height: 1.45; text-decoration: none;
+            display: block; padding: 6px 10px 7px; margin-bottom: 4px; border-radius: 8px;
+            border-left: 3px solid var(--wfd); background: var(--surface);
+            color: var(--soft); text-decoration: none;
         }
-        .recent-item.new { border-left-color: #60a5fa; }
-        .recent-item.back { border-left-color: #a78bfa; }
-        .recent-item.moved { border-left-color: #34d399; }
-        .recent-item.sla { border-left-color: #f87171; }
-        .recent-item.late { border-left-color: #fb923c; }
-        .late-box { margin-top: 11px; padding-top: 9px; border-top: 1px solid #34394a; }
-        .late-box[hidden] { display: none; }
-        .late-box summary {
-            cursor: pointer; font-size: 9px; font-weight: 700;
-            letter-spacing: .6px; color: #fdba74;
+        .recent-item:hover { background: var(--raised); }
+        .recent-item.new { border-left-color: var(--ip); }
+        .recent-item.back { border-left-color: var(--hold); }
+        .recent-item.moved { border-left-color: var(--moved); }
+        .recent-item.sla { border-left-color: var(--bad); }
+        .recent-item.late { border-left-color: var(--late); }
+        .row-top { display: flex; align-items: center; gap: 6px; }
+        .row-num { font-weight: 650; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .row-when { margin-left: auto; flex-shrink: 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+        .late .row-when { color: var(--late); font-weight: 600; }
+        .row-high {
+            flex-shrink: 0; padding: 0 6px; border-radius: 9px; font-size: 11px;
+            font-weight: 650; color: var(--bad); background: var(--bad-bg);
         }
-        .recent-item:hover { background: #2a3142; }
-        .recent-empty { color: #778197; font-size: 10px; }
+        .row-text { font-size: 12.5px; color: var(--muted); }
+        .row-title { color: var(--text); }
+        .recent-empty { padding: 14px 4px; color: var(--muted); text-align: center; }
 
-        /* SETTINGS VIEW */
-        .s-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
-        .s-day { text-align: center; font-size: 9px; color: #c9d2e3; cursor: pointer; }
-        .s-day input { display: block; margin: 0 auto 2px; }
-        .s-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
-        .s-times input { color-scheme: dark; }
-        .s-check {
-            display: flex; align-items: center; gap: 6px; margin-top: 6px;
-            font-size: 11px; cursor: pointer;
+        /* Short panel: scroll everything together, not a list inside it */
+        .body { container-type: size; }
+        @container (max-height: 400px) {
+            .pane, #late, .recent-list { flex: none; min-height: 0; }
+            .recent-list { overflow: visible; margin-right: 0; padding-right: 0; }
+            .tabs { position: sticky; top: 0; z-index: 1; box-shadow: 0 0 0 4px var(--bg); }
         }
-        .settings { display: none; padding: 11px; font-size: 10px; }
-        .editing .settings { display: block; }
-        .editing .body, .editing .mini { display: none !important; }
-        .s-title { font-size: 11px; font-weight: 750; letter-spacing: .8px; margin-bottom: 8px; }
-        .s-sec { border-top: 1px solid #34394a; }
+
+        /* FOOTER */
+        .footer {
+            display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+            padding: 7px 10px 8px 16px; border-top: 1px solid var(--line);
+        }
+        .foot-text { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+        .footer .icon-btn { background: var(--surface); color: var(--soft); }
+        .footer .icon-btn:hover { background: var(--raised); color: var(--text); }
+
+        /* Always-visible scroll bars (browsers may hide the normal ones) */
+        .body::-webkit-scrollbar, .recent-list::-webkit-scrollbar,
+        .s-scroll::-webkit-scrollbar, .s-queue-list::-webkit-scrollbar { width: 9px; }
+        .body::-webkit-scrollbar-track, .recent-list::-webkit-scrollbar-track,
+        .s-scroll::-webkit-scrollbar-track, .s-queue-list::-webkit-scrollbar-track {
+            background: var(--surface); border-radius: 5px;
+        }
+        .body::-webkit-scrollbar-thumb, .recent-list::-webkit-scrollbar-thumb,
+        .s-scroll::-webkit-scrollbar-thumb, .s-queue-list::-webkit-scrollbar-thumb {
+            background: var(--thumb); border: 2px solid var(--surface); border-radius: 5px;
+            min-height: 30px;
+        }
+
+        /* SETTINGS */
+        .settings { display: none; flex: 1; min-height: 0; flex-direction: column; }
+        .editing .settings { display: flex; }
+        .editing .body, .editing .footer, .editing .mini, .editing .progress-track { display: none; }
+        .s-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 8px 14px; overscroll-behavior: contain; }
+        .s-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 8px; }
+        .s-title { font-size: 13px; font-weight: 650; }
+        .s-sec { margin-bottom: 6px; border-radius: 10px; background: var(--surface); }
         .s-sec summary {
-            cursor: pointer; padding: 9px 2px; font-size: 11px;
-            font-weight: 700; color: #e5edff;
+            display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+            border-radius: 10px; font-weight: 600; list-style: none; cursor: pointer;
         }
-        .s-sec summary:hover { color: #8bbaff; }
-        .s-sec[open] { padding-bottom: 11px; }
-        .s-sec[open] summary { padding-bottom: 0; }
-        .s-label {
-            display: block; color: #aab8cf; font-size: 9px; font-weight: 700;
-            letter-spacing: .6px; margin: 9px 0 4px; text-transform: uppercase;
+        .s-sec summary::-webkit-details-marker { display: none; }
+        .s-sec summary::after {
+            content: ''; flex-shrink: 0; width: 6px; height: 6px; margin-top: -3px;
+            border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+            transform: rotate(45deg);
         }
+        .s-sec[open] summary::after { margin-top: 3px; transform: rotate(-135deg); }
+        .s-sec summary:hover { background: var(--raised); }
+        .s-sum {
+            flex: 1; min-width: 0; text-align: right; font-size: 12px; font-weight: 400;
+            color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .s-in { padding: 0 12px 13px; }
+        .s-label { display: block; margin: 12px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--soft); }
+        .s-in > .s-label:first-child { margin-top: 2px; }
         .s-input {
-            width: 100%; background: #222635; color: #f1f3f9;
-            border: 1px solid #3a4050; border-radius: 6px;
-            padding: 6px 7px; font: inherit; font-size: 11px;
+            width: 100%; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 7px;
+            background: var(--bg); color: var(--text); font-size: 13px;
         }
-        .s-input:focus { outline: 1px solid #60a5fa; }
-        textarea.s-input { resize: vertical; min-height: 44px; }
-        .s-row { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 6px; }
+        .s-input:focus { outline: 2px solid var(--ip); outline-offset: -1px; }
+        textarea.s-input { resize: vertical; min-height: 48px; }
+        .s-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px; align-items: start; }
+        .s-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+        .s-day { padding: 5px 0 4px; border-radius: 7px; background: var(--bg); text-align: center; font-size: 12px; cursor: pointer; }
+        .s-day input { display: block; margin: 0 auto 3px; }
+        .settings input[type="checkbox"] { accent-color: var(--ip); width: 14px; height: 14px; flex-shrink: 0; }
+        .s-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+        .s-check { display: flex; align-items: center; gap: 8px; margin-top: 8px; cursor: pointer; }
         .s-queue-box { margin-top: 6px; }
         .s-queue-list {
-            max-height: 150px; overflow: auto; margin-top: 5px;
-            background: #1d2130; border: 1px solid #303546; border-radius: 6px; padding: 4px;
+            max-height: 160px; overflow: auto; margin-top: 6px; padding: 4px;
+            border: 1px solid var(--edge); border-radius: 7px; background: var(--bg);
         }
-        .s-queue {
-            display: flex; align-items: center; gap: 6px; padding: 3px 4px;
-            font-size: 11px; cursor: pointer; border-radius: 4px;
-        }
-        .s-queue:hover { background: #2a3142; }
-        .s-hint { color: #8a93a6; font-size: 9px; margin-top: 4px; line-height: 1.5; }
+        .s-queue { display: flex; align-items: center; gap: 8px; padding: 4px 5px; border-radius: 5px; cursor: pointer; }
+        .s-queue:hover { background: var(--raised); }
+        .s-hint { margin-top: 5px; font-size: 12px; line-height: 1.45; color: var(--muted); }
         .s-status {
-            display: inline-block; background: #222635; border: 1px solid #303546;
-            border-radius: 10px; padding: 1px 7px; margin: 2px 3px 0 0; color: #c9d2e3;
+            display: inline-block; margin: 3px 4px 0 0; padding: 1px 8px;
+            border-radius: 10px; background: var(--raised); color: var(--soft);
         }
-        .s-error { color: #fca5a5; font-size: 10px; margin-top: 8px; min-height: 12px; }
         .s-link {
-            background: none; border: none; color: #8bbaff; cursor: pointer;
-            font-size: 9px; padding: 6px 0 0; text-decoration: underline;
+            padding: 0; border: none; background: none; color: var(--link);
+            font-size: 12px; font-weight: 600; white-space: nowrap;
         }
+        .s-link:hover { text-decoration: underline; }
+        #s-teams-test { margin-top: 10px; }
+        .s-foot { flex-shrink: 0; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+        .s-error { margin-bottom: 8px; color: var(--bad); }
+        .s-error:empty { display: none; }
+        .controls { display: flex; gap: 8px; }
+        .control-btn {
+            flex: 1; padding: 8px 6px; border: 1px solid transparent; border-radius: 8px;
+            background: var(--btn); color: var(--on-btn); font-weight: 650;
+        }
+        .control-btn:hover { filter: brightness(1.1); }
+        .control-btn.secondary { background: var(--raised); color: var(--text); }
 
-        .panel.collapsed {
-            height: auto !important; min-height: 0; resize: none; overflow: hidden;
-        }
-        .collapsed .body, .collapsed .settings { display: none !important; }
-
-        /* MINIMIZED STATS ROW (only visible when collapsed) */
-        .mini {
-            display: none; grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 5px; padding: 9px 11px 11px;
-        }
+        /* COLLAPSED: header plus one row of numbers */
+        .panel.collapsed { height: auto !important; min-height: 0; }
+        .collapsed .body, .collapsed .footer, .collapsed .settings, .collapsed .grip { display: none; }
+        .mini { display: none; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 8px 10px 10px; }
         .collapsed .mini { display: grid; }
-        .chip {
-            background: #222635; border: 1px solid #303546; border-radius: 7px;
-            padding: 5px 2px; text-align: center; min-width: 0;
-        }
-        .chip-value {
-            font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .chip-name {
-            font-size: 8px; font-weight: 700; letter-spacing: .5px;
-            color: #929bad; margin-top: 1px;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .chip.ip .chip-value { color: #8bbaff; }
-        .chip.wfd .chip-value { color: #fbbf24; }
-        .chip.hold .chip-value { color: #c4b5fd; }
-        .mini.error .chip { border-color: #7f3b3b; }
+        .chip { min-width: 0; text-align: center; }
+        .chip-value, .chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .chip-value { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+        .chip-name { font-size: 11px; color: var(--muted); }
+        .chip.ip .chip-value, .tab-stats .ip { color: var(--ip-text); }
+        .chip.wfd .chip-value, .tab-stats .wfd { color: var(--wfd-text); }
+        .chip.hold .chip-value, .tab-stats .hold { color: var(--hold-text); }
 
+        /* HIDDEN: small tab */
         .restore-tab {
-            display: none; align-items: center; gap: 8px;
-            border: 1px solid #46516a; border-radius: 9px;
-            background: #202433; color: #e5edff; padding: 10px 13px;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            font-size: 11px; font-weight: 700; cursor: pointer;
-            box-shadow: 0 6px 24px rgba(0,0,0,.4); white-space: nowrap;
+            display: none; align-items: center; gap: 10px; padding: 9px 14px;
+            border-radius: 20px; font-weight: 600; white-space: nowrap;
         }
-        .restore-tab:hover { background: #293b59; border-color: #6484b4; }
-        .restore-icon { color: #8bbaff; font-size: 15px; }
-        .tab-stats { color: #aab8cf; font-weight: 650; font-variant-numeric: tabular-nums; }
-        .tab-stats .ip { color: #8bbaff; }
-        .tab-stats .wfd { color: #fbbf24; }
-        .tab-stats .hold { color: #c4b5fd; }
-        .stat-value.wfd { color: #fbbf24; }
-        .stat-value.hold { color: #c4b5fd; }
-        .stat-value.high { color: #fca5a5; }
-
+        .restore-tab:hover { background: var(--raised); }
+        .restore-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+        .restore-tab.bad .restore-dot { background: var(--bad); }
+        .restore-tab.wait .restore-dot { background: var(--wfd); }
+        .tab-stats { display: flex; gap: 9px; color: var(--soft); font-variant-numeric: tabular-nums; }
         :host(.hidden) .panel { display: none; }
         :host(.hidden) .restore-tab { display: flex; }
+
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     </style>
 
-    <div class="panel" id="panel">
+    <div class="panel" id="panel" role="region" aria-label="D365 Queue Monitor">
+        <div class="grip" id="grip" title="Drag to resize. Double-click for the normal size."></div>
         <div class="header">
             <div class="brand">
-                <div class="logo">▤</div>
-                <div>
-                    <div class="heading">QUEUE MONITOR</div>
-                    <div class="subtitle" id="subtitle">Dynamics 365</div>
-                </div>
+                <div class="heading">Queue Monitor</div>
+                <div class="subtitle" id="subtitle">Dynamics 365</div>
             </div>
-            <div class="header-right">
-                <span class="live wait" id="live">STARTING</span>
-                <button class="icon-btn small" id="gear" title="Settings">⚙</button>
-                <button class="icon-btn" id="collapse" title="Collapse dashboard">−</button>
-                <button class="icon-btn hide-btn" id="hide" title="Hide dashboard">×</button>
-            </div>
+            <span class="live wait" id="live">STARTING</span>
+            <button type="button" class="icon-btn" id="gear" title="Settings" aria-label="Settings">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0-1.17-2.8H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.1-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="collapse" title="Collapse" aria-label="Collapse">
+                <svg class="minus" viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+                <svg class="plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="hide" title="Hide" aria-label="Hide">
+                <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+            </button>
         </div>
+        <div class="progress-track"><div class="progress-fill" id="progress"></div></div>
 
-        <div class="mini" id="mini">
+        <div class="mini">
+            <div class="chip" title="Unique active cases">
+                <div class="chip-value" id="m-active">?</div>
+                <div class="chip-name">Active</div>
+            </div>
             <div class="chip ip" id="c-ip">
                 <div class="chip-value" id="m-ip">?</div>
                 <div class="chip-name" id="l-ip-chip">IP</div>
@@ -647,106 +715,113 @@
                 <div class="chip-value" id="m-hold">?</div>
                 <div class="chip-name" id="l-hold-chip">HOLD</div>
             </div>
-            <div class="chip" title="Unique active cases">
-                <div class="chip-value" id="m-active">?</div>
-                <div class="chip-name">ACTIVE</div>
-            </div>
             <div class="chip" title="Active cases that entered a watched queue today">
                 <div class="chip-value" id="m-today">?</div>
-                <div class="chip-name">TODAY</div>
+                <div class="chip-name">Today</div>
             </div>
             <div class="chip" title="Time since the newest active case entered a watched queue">
                 <div class="chip-value" id="m-latest">?</div>
-                <div class="chip-name">LATEST</div>
+                <div class="chip-name">Latest</div>
             </div>
         </div>
 
         <div class="body">
-            <div class="main-stat">
-                <div class="main-grid">
-                    <div title="Unique active cases">
-                        <div class="stat-label">ACTIVE CASES</div>
-                        <div class="main-number" id="active">?</div>
-                    </div>
-                    <div id="t-ip-main">
-                        <div class="stat-label" id="l-ip-main">IP</div>
-                        <div class="main-number ip" id="inprogress">?</div>
-                    </div>
-                </div>
-                <div class="main-description" id="scope-desc">Across your member queues</div>
-            </div>
+            <div class="note" id="hours"></div>
+            <div class="note warn" id="warn"></div>
 
-            <div class="stats">
-                <div class="stat" id="t-wfd">
-                    <div class="stat-value wfd" id="waiting">?</div>
+            <div class="total" title="Unique active cases in the watched queues">
+                <span class="main-number" id="active">?</span>
+                <span class="total-label">active cases</span>
+            </div>
+            <div class="bar" aria-hidden="true">
+                <span class="ip" id="b-ip"></span>
+                <span class="wfd" id="b-wfd"></span>
+                <span class="hold" id="b-hold"></span>
+                <span class="rest" id="b-rest" title="Other statuses"></span>
+            </div>
+            <div class="groups">
+                <div class="group ip" id="t-ip-main">
+                    <div class="stat-value" id="inprogress">?</div>
+                    <div class="stat-name" id="l-ip-main">IP</div>
+                </div>
+                <div class="group wfd" id="t-wfd">
+                    <div class="stat-value" id="waiting">?</div>
                     <div class="stat-name" id="l-wfd-main">WFD</div>
                 </div>
-                <div class="stat" id="t-hold">
-                    <div class="stat-value hold" id="onhold">?</div>
+                <div class="group hold" id="t-hold">
+                    <div class="stat-value" id="onhold">?</div>
                     <div class="stat-name" id="l-hold-main">HOLD</div>
                 </div>
-                <div class="stat" id="t-high">
+            </div>
+            <div class="facts">
+                <div id="t-high">
                     <div class="stat-value high" id="high">?</div>
                     <div class="stat-name">High priority</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-icon">◷</div>
+                <div title="Active cases that entered a watched queue today">
                     <div class="stat-value" id="today">?</div>
                     <div class="stat-name">Today</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-icon">◷</div>
-                    <div class="stat-value time" id="latest">?</div>
+                <div title="Time since the newest active case entered a watched queue">
+                    <div class="stat-value" id="latest">?</div>
                     <div class="stat-name">Latest case</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-icon">↻</div>
-                    <div class="stat-value" id="count">0</div>
-                    <div class="stat-name">Refreshes</div>
-                </div>
             </div>
 
-            <div class="progress-heading">
-                <span class="muted">Next refresh</span>
-                <strong id="countdown">60 seconds</strong>
-            </div>
-            <div class="progress-track">
-                <div class="progress-fill" id="progress"></div>
-            </div>
-
-            <div class="footer">
-                <div class="last-refresh" id="last">Last refresh: Never</div>
-                <div class="status" id="status">RUNNING</div>
+            <div class="tabs" id="tabs" role="tablist">
+                <button type="button" class="tab" role="tab" id="tab-alerts" aria-controls="pane-alerts">Alerts</button>
+                <button type="button" class="tab" role="tab" id="tab-late" aria-controls="pane-late">
+                    Waiting <span class="badge" id="late-count">0</span>
+                </button>
             </div>
 
-            <div class="controls">
-                <button class="control-btn" id="pause" title="Only stops the grid refresh. Counts and alerts keep running.">Ⅱ Pause grid</button>
-                <button class="control-btn secondary" id="refresh">↻ Refresh now</button>
-            </div>
-
-            <div class="check-info" id="check">Queue check: Waiting...</div>
-            <div class="check-info" id="hours"></div>
-            <div class="warn" id="warn"></div>
-
-            <details class="late-box" id="late" hidden>
-                <summary id="late-title"></summary>
-                <button type="button" class="s-link" id="late-who"></button>
-                <div class="recent-list" id="late-list" tabindex="0" aria-labelledby="late-title"></div>
-            </details>
-
-            <div class="recent">
-                <div class="recent-head">
-                    <span>RECENT ALERTS</span>
+            <div class="pane" id="pane-alerts" role="tabpanel" aria-labelledby="tab-alerts">
+                <div class="pane-head">
+                    <span>Recent alerts</span>
                     <button type="button" class="s-link" id="recent-clear">Clear</button>
                 </div>
-                <div class="recent-list" id="recent-list"></div>
+                <div class="recent-list" id="recent-list" tabindex="0" aria-label="Recent alerts"></div>
+            </div>
+            <div class="pane" id="pane-late" role="tabpanel" aria-labelledby="tab-late" hidden>
+                <div id="late" hidden>
+                    <div class="pane-head">
+                        <span id="late-title"></span>
+                        <button type="button" class="s-link" id="late-who"></button>
+                    </div>
+                    <div class="recent-list" id="late-list" tabindex="0" aria-labelledby="late-title"></div>
+                </div>
+                <div class="recent-empty" id="late-none"></div>
             </div>
         </div>
 
-        <form class="settings" id="settings" autocomplete="off">
-            <div class="s-title">SETTINGS</div>
+        <div class="footer">
+            <div class="foot-text">
+                <div id="countdown">Starting...</div>
+                <div id="check">Last check: Waiting...</div>
+            </div>
+            <button type="button" class="icon-btn" id="theme">
+                <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.5 1.5M16.9 16.9l1.5 1.5M5.6 18.4l1.5-1.5M16.9 7.1l1.5-1.5"/></svg>
+                <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="pause">
+                <svg class="bars" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>
+                <svg class="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="refresh" title="Refresh the grid and check cases now" aria-label="Refresh now">
+                <svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4"/></svg>
+            </button>
+        </div>
 
-            <details class="s-sec" id="sec-queues"><summary>Queues</summary>
+        <form class="settings" id="settings" autocomplete="off">
+            <div class="s-scroll">
+            <div class="s-head">
+                <div class="s-title">Settings</div>
+                <button type="button" class="s-link" id="s-reset">Reset to defaults</button>
+            </div>
+
+            <details class="s-sec" id="sec-queues">
+                <summary>Queues<span class="s-sum" id="sum-queues"></span></summary>
+                <div class="s-in">
             <label class="s-label" for="s-scope">Queues to watch</label>
             <select class="s-input" id="s-scope">
                 <option value="member">Queues I'm a member of</option>
@@ -767,9 +842,11 @@
                 <option value="unassigned">Nobody (unassigned)</option>
             </select>
 
-            </details>
+            </div></details>
 
-            <details class="s-sec" id="sec-groups"><summary>Status groups and priority</summary>
+            <details class="s-sec" id="sec-groups">
+                <summary>Status groups and priority<span class="s-sum" id="sum-groups"></span></summary>
+                <div class="s-in">
             <label class="s-label">Group 1 (blue) - label / statuses</label>
             <div class="s-row">
                 <input class="s-input" id="s-ip-label" maxlength="8">
@@ -800,9 +877,11 @@
             <input class="s-input" id="s-high">
             <div class="s-hint">Comma-separated, as shown in your Priority field.</div>
 
-            </details>
+            </div></details>
 
-            <details class="s-sec" id="sec-remind"><summary>Reminders</summary>
+            <details class="s-sec" id="sec-remind">
+                <summary>Reminders<span class="s-sum" id="sum-remind"></span></summary>
+                <div class="s-in">
             <label class="s-label" for="s-sla">SLA warning</label>
             <select class="s-input" id="s-sla">
                 <option value="0">Off</option>
@@ -833,9 +912,11 @@
                 queue item. Once per workday, lists cases that have been in the same Group 2
                 or Group 3 status this long. Counts every day, including weekends.
             </div>
-            </details>
+            </div></details>
 
-            <details class="s-sec" id="sec-hours"><summary>Work hours and holidays</summary>
+            <details class="s-sec" id="sec-hours">
+                <summary>Work hours and holidays<span class="s-sum" id="sum-hours"></span></summary>
+                <div class="s-in">
             <label class="s-label">Work hours</label>
             <div class="s-days">
                 <label class="s-day"><input type="checkbox" id="s-day-1">Mon</label>
@@ -872,9 +953,11 @@
                 set an end time earlier than the start. Same start and end = all day.
             </div>
 
-            </details>
+            </div></details>
 
-            <details class="s-sec" id="sec-teams"><summary>Teams messages</summary>
+            <details class="s-sec" id="sec-teams">
+                <summary>Teams messages<span class="s-sum" id="sum-teams"></span></summary>
+                <div class="s-in">
             <label class="s-label" for="s-teams-mode">When to send</label>
             <select class="s-input" id="s-teams-mode">
                 <option value="off">Off</option>
@@ -947,23 +1030,23 @@
                 <button type="button" class="s-link" id="s-teams-test">Send a test message</button>
                 <div class="s-hint" id="s-teams-result" aria-live="polite"></div>
             </div>
-            </details>
+            </div></details>
 
-            <div class="s-error" id="s-error" aria-live="polite"></div>
-
-            <div class="controls">
-                <button type="submit" class="control-btn">Save</button>
-                <button type="button" class="control-btn secondary" id="s-cancel">Cancel</button>
             </div>
-            <button type="button" class="s-link" id="s-reset">Reset to defaults</button>
+            <div class="s-foot">
+                <div class="s-error" id="s-error" aria-live="polite"></div>
+                <div class="controls">
+                    <button type="submit" class="control-btn">Save</button>
+                    <button type="button" class="control-btn secondary" id="s-cancel">Cancel</button>
+                </div>
+            </div>
         </form>
     </div>
 
-    <button class="restore-tab" id="restore">
-        <span class="restore-icon">▤</span>
-        Queue Monitor
+    <button type="button" class="restore-tab" id="restore" title="Show Queue Monitor">
+        <span class="restore-dot"></span>
+        <span>Queue Monitor</span>
         <span class="tab-stats" id="tabstats"></span>
-        <span>＋</span>
     </button>
     `;
 
@@ -987,13 +1070,13 @@
     function applySettingsToUI() {
         const ipTip = 'Statuses: ' + settings.ipStatuses.join(', ');
         const wfdTip = 'Statuses: ' + settings.wfdStatuses.join(', ');
-        $('l-ip-chip').textContent = settings.ipLabel.toUpperCase();
-        $('l-wfd-chip').textContent = settings.wfdLabel.toUpperCase();
-        $('l-ip-main').textContent = settings.ipLabel.toUpperCase();
+        $('l-ip-chip').textContent = settings.ipLabel;
+        $('l-wfd-chip').textContent = settings.wfdLabel;
+        $('l-ip-main').textContent = settings.ipLabel;
         const holdTip = 'Statuses: ' + settings.holdStatuses.join(', ');
-        $('l-wfd-main').textContent = settings.wfdLabel.toUpperCase();
-        $('l-hold-main').textContent = settings.holdLabel.toUpperCase();
-        $('l-hold-chip').textContent = settings.holdLabel.toUpperCase();
+        $('l-wfd-main').textContent = settings.wfdLabel;
+        $('l-hold-main').textContent = settings.holdLabel;
+        $('l-hold-chip').textContent = settings.holdLabel;
         $('c-hold').title = holdTip;
         $('t-hold').title = holdTip;
         $('t-wfd').title = wfdTip;
@@ -1001,13 +1084,25 @@
         $('c-ip').title = ipTip;
         $('c-wfd').title = wfdTip;
         $('t-ip-main').title = ipTip;
-        $('scope-desc').textContent = 'Across: ' + scopeText();
         $('subtitle').textContent = scopeText();
         $('subtitle').title = settings.scope === 'selected'
             ? settings.queues.map(q => q.name).join('\n')
             : scopeText();
     }
     applySettingsToUI();
+
+    // LIGHT / DARK (remembered; other tabs follow on their next check)
+    function showTheme() {
+        const light = GM_getValue(STORAGE.theme, 'dark') === 'light';
+        host.classList.toggle('light', light);
+        $('theme').title = $('theme').ariaLabel =
+            light ? 'Switch to dark mode' : 'Switch to light mode';
+    }
+    $('theme').onclick = () => {
+        GM_setValue(STORAGE.theme, host.classList.contains('light') ? 'dark' : 'light');
+        showTheme();
+    };
+    showTheme();
 
     // HIDE / RESTORE
     function setHidden(hidden) {
@@ -1022,35 +1117,39 @@
     const savedWidth = GM_getValue(STORAGE.width, null);
     const savedHeight = GM_getValue(STORAGE.height, null);
     if (savedWidth) $('panel').style.width = savedWidth + 'px';
-    if (savedHeight && savedHeight >= 150) $('panel').style.height = savedHeight + 'px';
+    if (savedHeight) $('panel').style.height = savedHeight + 'px';
 
-    // SAVE SIZE WHEN RESIZED (skip while collapsed, hidden or in settings)
-    let resizeTimer;
-    const canSaveSize = panel =>
-        panel &&
-        !panel.classList.contains('collapsed') &&
-        !panel.classList.contains('editing') &&
-        !host.classList.contains('hidden') &&
-        panel.offsetWidth > 0 &&
-        panel.offsetHeight > 0;
-    const resizeObserver = new ResizeObserver(() => {
+    // RESIZE from the top-left corner (CSS keeps it within limits)
+    $('grip').addEventListener('pointerdown', e => {
         const panel = $('panel');
-        if (!canSaveSize(panel)) return;
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-            if (!canSaveSize(panel)) return;
-            GM_setValue(STORAGE.width, Math.round(panel.offsetWidth));
-            GM_setValue(STORAGE.height, Math.round(panel.offsetHeight));
-        }, 300);
+        const start = { x: e.clientX, y: e.clientY, w: panel.offsetWidth, h: panel.offsetHeight };
+        const move = m => {
+            panel.style.width = start.w + start.x - m.clientX + 'px';
+            panel.style.height = start.h + start.y - m.clientY + 'px';
+        };
+        const stop = () => {
+            $('grip').removeEventListener('pointermove', move);
+            // Keep the size it really ended up with
+            panel.style.width = panel.offsetWidth + 'px';
+            panel.style.height = panel.offsetHeight + 'px';
+            GM_setValue(STORAGE.width, panel.offsetWidth);
+            GM_setValue(STORAGE.height, panel.offsetHeight);
+        };
+        e.preventDefault();
+        $('grip').setPointerCapture(e.pointerId);
+        $('grip').addEventListener('pointermove', move);
+        $('grip').addEventListener('lostpointercapture', stop, { once: true });
     });
-    resizeObserver.observe($('panel'));
+    $('grip').addEventListener('dblclick', () => {
+        $('panel').style.width = $('panel').style.height = '';
+        GM_setValue(STORAGE.width, null);
+        GM_setValue(STORAGE.height, null);
+    });
 
     // COLLAPSE / EXPAND
     function setCollapsed(collapsed) {
-        clearTimeout(resizeTimer);
         $('panel').classList.toggle('collapsed', collapsed);
-        $('collapse').textContent = collapsed ? '+' : '−';
-        $('collapse').title = collapsed ? 'Expand dashboard' : 'Collapse dashboard';
+        $('collapse').title = $('collapse').ariaLabel = collapsed ? 'Expand' : 'Collapse';
     }
     $('collapse').onclick = () => {
         const collapsed = !$('panel').classList.contains('collapsed');
@@ -1058,6 +1157,30 @@
         GM_setValue(STORAGE.collapsed, collapsed);
     };
     if (GM_getValue(STORAGE.collapsed, false)) setCollapsed(true);
+
+    // TABS (the last one you used is remembered)
+    function showTab(name) {
+        const waiting = name === 'late' && settings.waitDays > 0;
+        $('tab-late').hidden = !settings.waitDays;
+        $('pane-late').hidden = !waiting;
+        $('pane-alerts').hidden = waiting;
+        $('tab-late').ariaSelected = String(waiting);
+        $('tab-alerts').ariaSelected = String(!waiting);
+    }
+    ['alerts', 'late'].forEach(name => {
+        $('tab-' + name).onclick = () => {
+            GM_setValue(STORAGE.tab, name);
+            showTab(name);
+        };
+    });
+    // Arrow keys move between the tabs
+    $('tabs').addEventListener('keydown', e => {
+        if (!settings.waitDays || !/^Arrow(Left|Right)$/.test(e.key)) return;
+        const other = $($('pane-late').hidden ? 'tab-late' : 'tab-alerts');
+        other.click();
+        other.focus();
+    });
+    showTab(GM_getValue(STORAGE.tab, 'alerts'));
 
     // PAUSE / RESUME
     $('pause').onclick = () => {
@@ -1102,19 +1225,6 @@
     // DASHBOARD UPDATE
     function update() {
         const onQueue = onQueuePage();
-        let status = 'RUNNING';
-        let statusClass = '';
-        if (failing) {
-            status = 'ERROR';
-            statusClass = ' error';
-        } else if (paused) {
-            status = 'PAUSED';
-            statusClass = ' paused';
-        } else if (!onQueue) {
-            status = 'WAITING';
-            statusClass = ' waiting';
-        }
-
         if (!paused && onQueue && Date.now() >= next) doRefresh();
 
         const remaining = paused || !onQueue
@@ -1125,9 +1235,11 @@
             : Math.max(0, Math.min(100,
                 ((SECONDS * 1000 - (next - Date.now())) / (SECONDS * 1000)) * 100));
 
-        $('countdown').textContent = paused
-            ? 'Paused'
-            : !onQueue ? 'Waiting for queue' : remaining + ' seconds';
+        $('countdown').textContent = paused ? 'Grid refresh paused'
+            : !onQueue ? 'Grid refresh: open a queue view'
+                : last === 'Button not found' ? 'Grid refresh: button not found'
+                    : 'Grid refreshes in ' + remaining + 's';
+        $('countdown').title = 'Refreshed ' + count + ' times. Last: ' + last;
         $('progress').style.width = elapsed + '%';
 
         $('active').textContent = active;
@@ -1138,7 +1250,16 @@
         $('today').textContent = today;
         $('latest').textContent = ago(latest);
         $('latest').title = latest ? latest.toLocaleString() : '';
-        $('count').textContent = count;
+        $('high').className = 'stat-value high' + (highCount > 0 ? ' some' : '');
+
+        // How the total splits (a case can match more than one group)
+        const parts = [inProgress, waiting, onHold].map(n => Number(n) || 0);
+        const rest = Math.max(0, (Number(active) || 0) - parts[0] - parts[1] - parts[2]);
+        ['b-ip', 'b-wfd', 'b-hold', 'b-rest'].forEach((id, k) => {
+            const n = [...parts, rest][k];
+            $(id).style.flexGrow = n;
+            $(id).hidden = !n;
+        });
 
         // MINIMIZED VIEW
         $('m-ip').textContent = inProgress;
@@ -1147,21 +1268,21 @@
         $('m-active').textContent = active;
         $('m-today').textContent = today;
         $('m-latest').textContent = ago(latest);
-        $('mini').classList.toggle('error', failing);
 
         // HIDDEN VIEW (restore tab)
         $('tabstats').innerHTML =
-            '· <span class="ip">' + esc(settings.ipLabel) + ' ' + esc(inProgress) + '</span>' +
-            ' · <span class="wfd">' + esc(settings.wfdLabel) + ' ' + esc(waiting) + '</span>' +
-            ' · <span class="hold">' + esc(settings.holdLabel) + ' ' + esc(onHold) + '</span>' +
-            ' · ' + esc(active) + ' active' +
-            (failing ? ' · ⚠' : '');
+            '<span>' + esc(active) + ' active</span>' +
+            '<span class="ip">' + esc(inProgress) + ' ' + esc(settings.ipLabel) + '</span>' +
+            '<span class="wfd">' + esc(waiting) + ' ' + esc(settings.wfdLabel) + '</span>' +
+            '<span class="hold">' + esc(onHold) + ' ' + esc(settings.holdLabel) + '</span>';
 
         // Health of the queue check (separate from the grid refresh)
         const stale = lastOk && Date.now() - lastOk > STALE_MS;
         $('live').textContent = failing ? 'ERROR'
             : stale ? 'STALE' : lastOk ? 'LIVE' : 'STARTING';
         $('live').className = 'live' +
+            (failing ? ' bad' : stale || !lastOk ? ' wait' : '');
+        $('restore').className = 'restore-tab' +
             (failing ? ' bad' : stale || !lastOk ? ' wait' : '');
         $('warn').textContent = [
             truncated ? 'Too many queue items: counts are incomplete. ' +
@@ -1179,10 +1300,9 @@
             : (dayOffName(zoneParts(Date.now()).date) || 'Outside work hours') +
                 ': alerts are being saved for your next workday.';
 
-        $('last').textContent = 'Last refresh: ' + last;
-        $('status').textContent = status;
-        $('status').className = 'status' + statusClass;
-        $('pause').textContent = paused ? '▶ Resume grid' : 'Ⅱ Pause grid';
+        $('panel').classList.toggle('paused', paused);
+        $('pause').title = $('pause').ariaLabel = paused ? 'Resume the grid refresh'
+            : 'Pause the grid refresh. Counts and alerts keep running.';
     }
 
     // ==========================================================
@@ -1314,13 +1434,13 @@
         const v = GM_getValue(key, null);
         return Array.isArray(v) ? v : [];
     }
-    const changeText = a =>
+    const changeText = (a, high = true) =>
         (a.kind === 'new' ? 'New [' + a.to + ']'
             : a.kind === 'back' ? 'Back in queue [' + a.to + ']'
                 : a.kind === 'moved' ? 'Moved: ' + a.from + ' → ' + a.to
                     : a.kind === 'sla' ? 'SLA due ' + clock(a.due) + ': ' + a.from
                         : a.from + ' → ' + a.to) +
-        (a.high ? ' · HIGH' : '');
+        (high && a.high ? ' · HIGH' : '');
 
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
     function summarize(list) {
@@ -1338,6 +1458,31 @@
             n('error') && 'monitor stopped'
         ].filter(Boolean).join(' · ');
     }
+    // One case in a list: number, priority and time, then what happened
+    function caseRow(kind, a, when, text) {
+        const add = (parent, tag, cls, value) => {
+            const el = document.createElement(tag);
+            el.className = cls;
+            if (value) el.textContent = value;
+            parent.appendChild(el);
+            return el;
+        };
+        const title = titles.get(a.id);
+        const row = document.createElement('a');
+        row.className = 'recent-item ' + kind;
+        row.href = caseUrl(a.id);
+        row.target = '_blank';
+        row.rel = 'noopener';
+        row.title = [text, title, a.queue].filter(Boolean).join('\n');
+        const top = add(row, 'div', 'row-top');
+        add(top, 'span', 'row-num', a.num);
+        if (a.high) add(top, 'span', 'row-high', 'High');
+        add(top, 'span', 'row-when', when);
+        const line = add(row, 'div', 'row-text');
+        add(line, 'span', '', text);
+        if (title) add(line, 'span', 'row-title', ' · ' + title);
+        return row;
+    }
     function renderRecent() {
         const box = $('recent-list');
         box.textContent = '';
@@ -1350,18 +1495,11 @@
             return;
         }
         list.forEach(a => {
-            const row = document.createElement('a');
-            row.className = 'recent-item ' + a.kind;
-            row.href = caseUrl(a.id);
-            row.target = '_blank';
-            row.rel = 'noopener';
             const when = new Date(a.t);
-            row.textContent =
-                (isToday(when) ? '' : when.toLocaleDateString() + ' ') +
-                when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
-                ' · ' + a.num + ' · ' + changeText(a);
-            row.title = [titles.get(a.id), a.queue].filter(Boolean).join('\n');
-            box.appendChild(row);
+            box.appendChild(caseRow(a.kind, a,
+                (isToday(when) ? '' : when.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ') +
+                when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+                changeText(a, false)));
         });
     }
     // Switch between my cases and everyone's (same as the setting)
@@ -1371,10 +1509,6 @@
         $('late-list').scrollTop = 0;
         renderLate();
     };
-    // Opening the waiting list brings it into view
-    $('late').addEventListener('toggle', () => {
-        if ($('late').open) $('late').scrollIntoView({ block: 'nearest' });
-    });
     $('recent-clear').onclick = () => {
         GM_setValue(STORAGE.recent, []);
         renderRecent();
@@ -1809,7 +1943,12 @@
         // Stays visible when only other people's cases are waiting, so
         // you can still switch
         $('late').hidden = !lateAll.length;
-        $('late-title').textContent = lateAll.length ? waitText().toUpperCase() : '';
+        $('late-title').textContent = lateAll.length ? waitText() : '';
+        $('late-none').textContent = lateAll.length ? ''
+            : 'No cases have waited ' + settings.waitDays + '+ days.';
+        $('late-none').hidden = lateAll.length > 0;
+        $('late-count').textContent = late.length;
+        $('late-count').className = 'badge' + (late.length ? '' : ' zero');
         $('late-who').textContent = onlyMine()
             ? "Show everyone's (" + lateAll.length + ')' : 'Show only mine';
         $('late-who').hidden = !myId;
@@ -1817,14 +1956,7 @@
         const scrolled = box.scrollTop;     // keep your place when it updates
         box.textContent = '';
         late.forEach(a => {
-            const row = document.createElement('a');
-            row.className = 'recent-item late';
-            row.href = caseUrl(a.id);
-            row.target = '_blank';
-            row.rel = 'noopener';
-            row.textContent = lateLine(a);
-            row.title = [titles.get(a.id), a.queue].filter(Boolean).join('\n');
-            box.appendChild(row);
+            box.appendChild(caseRow('late', a, a.days + ' days', a.status));
         });
         if (!late.length) {
             const empty = document.createElement('div');
@@ -1963,7 +2095,7 @@
             await takeTurn(runCheck);
         } finally {
             checking = false;
-            $('check').textContent = 'Queue check: ' + lastCheck;
+            $('check').textContent = $('check').title = 'Last check: ' + lastCheck;
             renderRecent();
             update();
             if (recheck) {
@@ -1975,11 +2107,13 @@
 
     async function runCheck() {
         // Pick up settings saved in another D365 tab
+        showTheme();
         const latestSettings = loadSettings();
         if (JSON.stringify(latestSettings) !== JSON.stringify(settings)) {
             if (scopeSig(latestSettings) !== scopeSig(settings)) generation++;
             settings = latestSettings;
             applySettingsToUI();
+            showTab(GM_getValue(STORAGE.tab, 'alerts'));
         }
         const sig = scopeSig(settings);
         const myGeneration = generation;
@@ -2227,11 +2361,28 @@
         $('s-teams-titles').checked = s.teamsTitles;
         $('s-teams-result').textContent = '';
         syncTeamsBox();
+        showSummaries(s);
         $('s-queue-search').value = '';
         $('s-error').textContent = '';
         syncScopeBox();
         renderQueueList();
         renderSeenStatuses();
+    }
+
+    // Current choice beside each section heading
+    function showSummaries(s) {
+        const days = s.days.length === 7 ? 'Every day'
+            : s.days.join() === '1,2,3,4,5' ? 'Mon to Fri'
+                : s.days.map(d => DAY_NAMES[d]).join(', ');
+        const put = (id, list) => {
+            $('sum-' + id).textContent = list.filter(Boolean).join(' · ');
+        };
+        put('queues', [scopeText(s)]);
+        put('groups', [s.ipLabel, s.wfdLabel, s.holdLabel]);
+        put('remind', [s.slaMins ? 'SLA ' + (s.slaMins < 60 ? s.slaMins + ' min' : s.slaMins / 60 + ' h') : 'SLA off',
+            s.waitDays ? s.waitDays + ' days' : 'waiting off']);
+        put('hours', s.onlyHours ? [days, s.hoursStart + '–' + s.hoursEnd, s.holidays] : ['Any time']);
+        put('teams', [{ off: 'Off', away: 'When away', always: 'Always' }[s.teamsMode]]);
     }
 
     function syncScopeBox() {
@@ -2548,6 +2699,8 @@
         const scopeChanged = scopeSig(loadSettings()) !== scopeSig(settings);
         settings = loadSettings();
         applySettingsToUI();
+        renderLate();
+        showTab(GM_getValue(STORAGE.tab, 'alerts'));
         closeSettings();
 
         if (scopeChanged) {
@@ -2572,6 +2725,7 @@
 
     // START
     renderRecent();
+    renderLate();
     update();
     setInterval(update, 1000);
     check();
