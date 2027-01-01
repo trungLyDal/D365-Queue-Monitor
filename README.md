@@ -24,7 +24,56 @@ It works for **any queue and any D365 org**. It uses your own D365 sign-in, so e
 - **Light and dark mode:** click the sun or moon button at the bottom of the panel to switch.
 - **Remembers settings:** panel size, light or dark mode, collapsed or hidden state and your settings are saved. Settings are kept separately for each D365 org (e.g. production and sandbox).
 
-<img src="images/Tab.png" width="350" alt="Queue Monitor collapsed to a row of numbers, and hidden to a small tab (sample data)">
+---
+
+## Take a tour
+
+The pictures in this tour use made-up cases.
+
+<img src="images/Tour.png" width="400" alt="Queue Monitor panel with numbered labels from 1 to 10">
+
+| | What it is |
+|---|---|
+| **1** | Status: shows whether the monitor is running or has a problem |
+| **2** | Settings |
+| **3** | Total active cases, with a bar showing how they split |
+| **4** | Cases in each status group |
+| **5** | High-priority cases, cases that arrived today, and time since the latest case |
+| **6** | Switch between recent alerts and cases waiting too long |
+| **7** | One alert. Click it to open the case. |
+| **8** | Light or dark mode |
+| **9** | Pause the grid refresh |
+| **10** | Refresh now |
+
+### See what changed
+Each alert has a coloured edge: **red** for an SLA that's due soon, **green** for a transfer, **blue** for a new case, **purple** for a case that came back, and **yellow** for a status change.
+
+<img src="images/Alerts.png" width="440" alt="Alerts tab with an SLA warning, a transfer, a new case, a returning case and a status change">
+
+### Spot cases waiting too long
+See only your own cases, or everyone's, with the oldest first.
+
+<img src="images/Waiting.png" width="740" alt="Waiting tab showing only your cases, and the same tab showing everyone's">
+
+### Take holidays off
+On a statutory holiday, alerts are saved for your next workday.
+
+<img src="images/Holiday.png" width="390" alt="Panel on New Year's Day saying alerts are being saved for the next workday">
+
+### Get messages in Teams
+Know what's happening when you're away from your desk. This picture shows what the messages say; they look a little different in Teams.
+
+<img src="images/TeamsMessages.png" width="520" alt="Illustration of a start-of-day message, a new case alert and an SLA alert">
+
+### Change it without code
+Settings are grouped, with your current choices beside each heading.
+
+<img src="images/SettingsMenu.png" width="360" alt="Settings screen with five sections: queues, status groups, reminders, work hours and Teams">
+
+### Shrink it
+Collapse it to one row, or hide it to a small tab.
+
+<img src="images/Tab.png" width="380" alt="Queue Monitor collapsed to a row of numbers, and hidden to a small tab">
 
 ---
 
