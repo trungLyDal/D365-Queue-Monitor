@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         D365 Queue Monitor
 // @namespace    junly
-// @version      3.9
+// @version      3.13
 // @description  D365 queue monitor: new case, transfer, status and SLA alerts, waiting-too-long reminder, optional Teams messages, custom work hours, Canadian statutory holidays, configurable queues/statuses
 // @homepageURL  https://github.com/trungLyDal/D365-Queue-Monitor
 // @supportURL   https://github.com/trungLyDal/D365-Queue-Monitor/issues
@@ -33,8 +33,6 @@
     // ==========================================================
     // FIXED SETTINGS (edit here if needed)
     // ==========================================================
-    const SECONDS = 60;                 // grid refresh interval
-    const CHECK_MS = 60 * 1000;         // queue check interval
     const ALERT_MS = 10 * 1000;         // alert auto-dismiss
     const ALERT_LINES = 6;              // max cases listed in one alert
     const PAGE_SIZE = 5000;             // queue items per API page
@@ -44,7 +42,7 @@
     const TEAMS_KEEP_MS = 2 * 60 * 60 * 1000;   // stop retrying after this
     const GONE_MS = 30 * 24 * 60 * 60 * 1000;   // remember cases that left this long
     const RECENT_MAX = 20;              // recent alerts kept in the panel
-    const STALE_MS = 3 * 60 * 1000;     // no good check for this long = STALE
+    const STALE_MS = 3 * 60 * 1000;     // no good check for this long = STALE (or 3 missed checks)
     // Grid pages where the Refresh button is clicked automatically
     // (D365 list pages for these tables: queueitem = Queues view)
     const REFRESH_ENTITIES = ['queueitem'];
@@ -83,7 +81,10 @@
         tz: '',              // '' = this computer's time zone
         holidays: '',        // province code, e.g. 'ON' ('' = none)
         daysOff: [],         // extra days off, 'YYYY-MM-DD'
-        quietPopups: true    // the hours also apply to desktop pop-ups
+        quietPopups: true,   // the hours also apply to desktop pop-ups
+        autoCollapse: true,  // collapse the panel while a case is open
+        gridSecs: 0,         // also reload the D365 grid this often (0 = only on a change)
+        checkSecs: 60        // check for alerts this often
     };
 
     // Log case tables to the browser console (off by default: keeps
@@ -293,7 +294,12 @@
             tz: cleanZone(raw.tz),
             holidays: cleanRegion(raw.holidays),
             daysOff: cleanDates(raw.daysOff),
-            quietPopups: cleanBool(raw.quietPopups, DEFAULTS.quietPopups)
+            quietPopups: cleanBool(raw.quietPopups, DEFAULTS.quietPopups),
+            autoCollapse: cleanBool(raw.autoCollapse, DEFAULTS.autoCollapse),
+            gridSecs: [0, 30, 60, 120, 300, 600].includes(raw.gridSecs)
+                ? raw.gridSecs : DEFAULTS.gridSecs,
+            checkSecs: [30, 60, 120, 300].includes(raw.checkSecs)
+                ? raw.checkSecs : DEFAULTS.checkSecs
         };
     }
     // Anything that changes WHICH cases are watched
@@ -308,7 +314,7 @@
     let paused = false;
     let count = 0;
     let last = 'Never';
-    let next = Date.now() + SECONDS * 1000;
+    let next = Date.now() + settings.gridSecs * 1000;
     let failing = false;
     let checking = false;
     let lastRun = 0;
@@ -444,7 +450,7 @@
         /* Time until the next grid refresh */
         .progress-track { flex-shrink: 0; height: 2px; background: var(--line); }
         .progress-fill {
-            height: 100%; width: 0%; background: var(--ip); transition: width .4s linear;
+            height: 100%; background: var(--ip); transform: scaleX(0); transform-origin: left;
         }
 
         /* BODY */
@@ -619,6 +625,7 @@
         .settings input[type="checkbox"] { accent-color: var(--ip); width: 14px; height: 14px; flex-shrink: 0; }
         .s-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
         .s-check { display: flex; align-items: center; gap: 8px; margin-top: 8px; cursor: pointer; }
+        .s-single { margin-top: 0; padding: 10px 12px; font-weight: 600; }
         .s-queue-box { margin-top: 6px; }
         .s-queue-list {
             max-height: 160px; overflow: auto; margin-top: 6px; padding: 4px;
@@ -1032,6 +1039,35 @@
             </div>
             </div></details>
 
+            <details class="s-sec" id="sec-timing">
+                <summary>Refresh timing<span class="s-sum" id="sum-timing"></span></summary>
+                <div class="s-in">
+            <label class="s-label" for="s-check-secs">Check for alerts</label>
+            <select class="s-input" id="s-check-secs">
+                <option value="30">Every 30 seconds</option>
+                <option value="60">Every minute</option>
+                <option value="120">Every 2 minutes</option>
+                <option value="300">Every 5 minutes</option>
+            </select>
+            <label class="s-label" for="s-grid-secs">Refresh the D365 list</label>
+            <select class="s-input" id="s-grid-secs">
+                <option value="0">When something changes</option>
+                <option value="30">On changes, and every 30 seconds</option>
+                <option value="60">On changes, and every minute</option>
+                <option value="120">On changes, and every 2 minutes</option>
+                <option value="300">On changes, and every 5 minutes</option>
+                <option value="600">On changes, and every 10 minutes</option>
+            </select>
+            <div class="s-hint">
+                When a check finds a case that arrived, left or changed, the
+                list refreshes right away. If your list shows queues you don't
+                watch here, pick a time as well.
+            </div>
+            </div></details>
+
+            <label class="s-sec s-check s-single">
+                <input type="checkbox" id="s-auto-collapse"> Collapse the panel when I open a case
+            </label>
             </div>
             <div class="s-foot">
                 <div class="s-error" id="s-error" aria-live="polite"></div>
@@ -1154,9 +1190,26 @@
     $('collapse').onclick = () => {
         const collapsed = !$('panel').classList.contains('collapsed');
         setCollapsed(collapsed);
-        GM_setValue(STORAGE.collapsed, collapsed);
+        // While a case is open this is only for that case
+        if (!(settings.autoCollapse && openCase())) GM_setValue(STORAGE.collapsed, collapsed);
     };
     if (GM_getValue(STORAGE.collapsed, false)) setCollapsed(true);
+
+    // AUTO-COLLAPSE while a case is open, then back to how you left it
+    function openCase() {
+        const p = new URLSearchParams(location.search);
+        return p.get('pagetype') === 'entityrecord' && p.get('etn') === 'incident'
+            ? p.get('id') || 'new' : '';
+    }
+    let shownCase = '';
+    function followCase() {
+        const id = openCase();
+        if (id === shownCase) return;
+        shownCase = id;
+        // Never close Settings while you're editing
+        if (!settings.autoCollapse || $('panel').classList.contains('editing')) return;
+        setCollapsed(id ? true : GM_getValue(STORAGE.collapsed, false));
+    }
 
     // TABS (the last one you used is remembered)
     function showTab(name) {
@@ -1185,7 +1238,7 @@
     // PAUSE / RESUME
     $('pause').onclick = () => {
         paused = !paused;
-        next = Date.now() + SECONDS * 1000;
+        next = Date.now() + settings.gridSecs * 1000;
         update();
     };
 
@@ -1193,6 +1246,8 @@
     $('refresh').onclick = () => {
         doRefresh();
         check(true);
+        timing = '';        // start the countdown again
+        applyTiming();
         update();
     };
 
@@ -1203,9 +1258,20 @@
             REFRESH_ENTITIES.includes(p.get('etn'));
     }
 
-    // GRID REFRESH (queue check runs on its own 1-minute timer)
+    // GRID REFRESH: when a check finds a change, and on a timer if chosen
+    let listDue = false;            // a change isn't in the grid yet
+    let listWas = null;             // the watched cases at the last check
+    function noteChanges(items, sig) {
+        const now = JSON.stringify([sig, items.map(i => [
+            i['c.incidentid'], i._queueid_value, statusOf(i), i['c.prioritycode' + FV],
+            i._workerid_value, i['c.ownerid'], i.title
+        ].join('|')).sort()]);
+        // The first check for these queues is only the starting point
+        if (listWas && listWas.sig === sig && listWas.now !== now) listDue = true;
+        listWas = { sig, now };
+    }
     function doRefresh() {
-        next = Date.now() + SECONDS * 1000;
+        next = Date.now() + settings.gridSecs * 1000;
         if (!onQueuePage()) {
             last = 'Not on queue page';
             return;
@@ -1215,6 +1281,7 @@
             document.querySelector('button[aria-label^="Refresh"]');
         if (refreshButton) {
             refreshButton.click();
+            listDue = false;
             count++;
             last = new Date().toLocaleTimeString();
         } else {
@@ -1223,24 +1290,58 @@
     }
 
     // DASHBOARD UPDATE
+    // One continuous animation per countdown, so the bar glides
+    let bar = null;
+    function showProgress(running) {
+        if (!running) {
+            if (bar) bar.cancel();
+            bar = null;
+            return;
+        }
+        const total = (settings.gridSecs || settings.checkSecs) * 1000;
+        const end = settings.gridSecs ? next : nextCheck;
+        const at = Math.max(0, Math.min(total, total - (end - Date.now())));
+        if (!bar) {
+            bar = $('progress').animate(
+                [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
+                { duration: total, fill: 'both' });
+            bar.currentTime = at;
+        } else if (Math.abs(bar.currentTime - at) > 500) {
+            bar.currentTime = at;       // new countdown, or the PC was asleep
+        }
+    }
+
+    // Use the chosen times (again only when they change)
+    let checkTimer, nextCheck = 0, timing = '';
+    function applyTiming() {
+        const now = settings.gridSecs + '/' + settings.checkSecs;
+        if (now === timing) return;
+        timing = now;
+        showProgress(false);
+        next = Date.now() + settings.gridSecs * 1000;
+        clearInterval(checkTimer);
+        nextCheck = Date.now() + settings.checkSecs * 1000;
+        checkTimer = setInterval(() => {
+            nextCheck = Date.now() + settings.checkSecs * 1000;
+            return check();
+        }, settings.checkSecs * 1000);
+    }
+
     function update() {
+        followCase();
         const onQueue = onQueuePage();
-        if (!paused && onQueue && Date.now() >= next) doRefresh();
+        const timed = settings.gridSecs > 0;
+        if (!paused && onQueue && (listDue || (timed && Date.now() >= next))) doRefresh();
 
-        const remaining = paused || !onQueue
-            ? SECONDS
-            : Math.max(0, Math.ceil((next - Date.now()) / 1000));
-        const elapsed = paused || !onQueue
-            ? 0
-            : Math.max(0, Math.min(100,
-                ((SECONDS * 1000 - (next - Date.now())) / (SECONDS * 1000)) * 100));
-
+        const secs = Math.max(0, Math.ceil(((timed ? next : nextCheck) - Date.now()) / 1000));
+        const left = secs > 60 ? Math.floor(secs / 60) + 'm ' + secs % 60 + 's' : secs + 's';
         $('countdown').textContent = paused ? 'Grid refresh paused'
-            : !onQueue ? 'Grid refresh: open a queue view'
-                : last === 'Button not found' ? 'Grid refresh: button not found'
-                    : 'Grid refreshes in ' + remaining + 's';
+            : onQueue && last === 'Button not found' ? 'Grid refresh: button not found'
+                : !timed ? 'Next check in ' + left
+                    : !onQueue ? 'Grid refresh: open a queue view'
+                        : 'Grid refreshes in ' + left;
         $('countdown').title = 'Refreshed ' + count + ' times. Last: ' + last;
-        $('progress').style.width = elapsed + '%';
+        showProgress(!paused && (onQueue || !timed));
 
         $('active').textContent = active;
         $('inprogress').textContent = inProgress;
@@ -1277,7 +1378,7 @@
             '<span class="hold">' + esc(onHold) + ' ' + esc(settings.holdLabel) + '</span>';
 
         // Health of the queue check (separate from the grid refresh)
-        const stale = lastOk && Date.now() - lastOk > STALE_MS;
+        const stale = lastOk && Date.now() - lastOk > Math.max(STALE_MS, settings.checkSecs * 3000);
         $('live').textContent = failing ? 'ERROR'
             : stale ? 'STALE' : lastOk ? 'LIVE' : 'STARTING';
         $('live').className = 'live' +
@@ -2113,6 +2214,7 @@
             if (scopeSig(latestSettings) !== scopeSig(settings)) generation++;
             settings = latestSettings;
             applySettingsToUI();
+            applyTiming();
             showTab(GM_getValue(STORAGE.tab, 'alerts'));
         }
         const sig = scopeSig(settings);
@@ -2173,6 +2275,7 @@
             });
 
             const uniqueCases = [...cases.values()];
+            noteChanges(items.filter(i => i['c.incidentid']), sig);
             truncated = items.truncated;
             titles = new Map(uniqueCases.map(i => [i['c.incidentid'], i.title || '']));
             const dates = [...entered.values()];
@@ -2352,6 +2455,9 @@
         $('s-days-off').value = s.daysOff.join('\n');
         $('s-only-hours').checked = s.onlyHours;
         $('s-quiet-popups').checked = s.quietPopups;
+        $('s-auto-collapse').checked = s.autoCollapse;
+        $('s-grid-secs').value = String(s.gridSecs);
+        $('s-check-secs').value = String(s.checkSecs);
         $('s-daily').checked = s.daily;
         $('s-teams-moves').checked = s.teamsMoves;
         $('s-teams-mode').value = s.teamsMode;
@@ -2382,6 +2488,8 @@
         put('remind', [s.slaMins ? 'SLA ' + (s.slaMins < 60 ? s.slaMins + ' min' : s.slaMins / 60 + ' h') : 'SLA off',
             s.waitDays ? s.waitDays + ' days' : 'waiting off']);
         put('hours', s.onlyHours ? [days, s.hoursStart + '–' + s.hoursEnd, s.holidays] : ['Any time']);
+        const every = n => n < 60 ? n + ' sec' : n / 60 + ' min';
+        put('timing', ['Alerts ' + every(s.checkSecs), 'list ' + (s.gridSecs ? every(s.gridSecs) : 'on change')]);
         put('teams', [{ off: 'Off', away: 'When away', always: 'Always' }[s.teamsMode]]);
     }
 
@@ -2552,7 +2660,7 @@
         renderQueueList();
     }
 
-    const SECTIONS = ['queues', 'groups', 'remind', 'hours', 'teams'];
+    const SECTIONS = ['queues', 'groups', 'remind', 'hours', 'teams', 'timing'];
     // Show what needs fixing and open the section it's in
     function formError(section, text) {
         $('sec-' + section).open = true;
@@ -2570,6 +2678,7 @@
 
     function closeSettings() {
         $('panel').classList.remove('editing');
+        setCollapsed(GM_getValue(STORAGE.collapsed, false) || (settings.autoCollapse && !!openCase()));
     }
 
     const parseStatuses = v =>
@@ -2693,12 +2802,16 @@
             tz: $('s-tz').value,
             holidays: $('s-holidays').value,
             daysOff: datesTyped,
-            quietPopups: $('s-quiet-popups').checked
+            quietPopups: $('s-quiet-popups').checked,
+            autoCollapse: $('s-auto-collapse').checked,
+            gridSecs: Number($('s-grid-secs').value),
+            checkSecs: Number($('s-check-secs').value)
         };
         GM_setValue(STORAGE.settings, saved);
         const scopeChanged = scopeSig(loadSettings()) !== scopeSig(settings);
         settings = loadSettings();
         applySettingsToUI();
+        applyTiming();
         renderLate();
         showTab(GM_getValue(STORAGE.tab, 'alerts'));
         closeSettings();
@@ -2724,10 +2837,10 @@
     }
 
     // START
+    applyTiming();
     renderRecent();
     renderLate();
     update();
     setInterval(update, 1000);
     check();
-    setInterval(check, CHECK_MS);
 })();
